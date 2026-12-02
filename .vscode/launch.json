@@ -1,0 +1,20 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Orbit: STM32F407ZG (DAPLink)",
+            "type": "orbit",
+            "request": "launch",
+            "device": "STM32F407ZGT6",
+            "probe": "cmsis-dap",
+            "cmsisDapTransport": "auto",
+            "interface": "SWD",
+            "speedKHz": 1000,
+            "program": "${workspaceFolder}\\build-cmake\\OneNET.elf",
+            "flashBeforeDebug": true,
+            "runToEntryPoint": "main",
+            "rttLogEnabled": false,
+            "preLaunchTask": "CMake: 构建 OneNET"
+        }
+    ]
+}

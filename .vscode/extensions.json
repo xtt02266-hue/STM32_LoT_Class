@@ -1,0 +1,7 @@
+{
+    "recommendations": [
+        "orbit-debug.orbit-for-vscode",
+        "ms-vscode.cmake-tools",
+        "ms-vscode.cpptools"
+    ]
+}

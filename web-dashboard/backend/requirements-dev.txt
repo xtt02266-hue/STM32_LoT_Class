@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==8.3.4
+# Playwright 1.60 支持 Python 3.9；1.65+ 要求 Python 3.10+。
+playwright==1.60.0

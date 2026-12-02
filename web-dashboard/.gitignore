@@ -1,0 +1,23 @@
+# 本地密钥与配置
+.env
+backend/.env
+*.local
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+yarn-error.log*
+
+# 验证产物（截图可按需提交）
+artifacts/
+playwright-report/
+test-results/
+wheelhouse/

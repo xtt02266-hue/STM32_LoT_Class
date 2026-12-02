@@ -1,0 +1,14 @@
+/User/onenet/onenet_config.h
+/build*/
+/cmake-build-*/
+/.cache/
+__pycache__/
+*.pyc
+*.elf
+*.hex
+*.bin
+*.map
+*.o
+.env
+.env.*
+!.env.example

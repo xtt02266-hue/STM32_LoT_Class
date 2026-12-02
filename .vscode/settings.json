@@ -1,0 +1,19 @@
+{
+    "cmake.configureOnOpen": false,
+    "cmake.generator": "Ninja",
+    "cmake.buildDirectory": "${workspaceFolder}/build-cmake",
+    "cmake.configureSettings": {
+        "CMAKE_TOOLCHAIN_FILE": "${workspaceFolder}/cmake/arm-none-eabi-gcc.cmake"
+    },
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build-cmake/compile_commands.json",
+    "orbit.automation.enabled": true,
+    "orbit.automation.allowedScopes": [
+        "read",
+        "session.control",
+        "flash"
+    ],
+    "memory-view.trackDebuggers": [
+        "ozone",
+        "orbit"
+    ]
+}

@@ -1,0 +1,203 @@
+{
+  "version": "1.0",
+  "profile": {
+    "industryId": "5",
+    "sceneId": "31",
+    "categoryId": "68",
+    "productId": "86XzdyZ2xJ"
+  },
+  "properties": [
+    {
+      "identifier": "CurrentHumidity",
+      "name": "湿度",
+      "functionType": "st",
+      "accessMode": "r",
+      "desc": "",
+      "dataType": {
+        "type": "double",
+        "specs": {
+          "max": "100",
+          "min": "0",
+          "step": "0.01",
+          "unit": "百分比 / %"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "CurrentTemperature",
+      "name": "温度",
+      "functionType": "st",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "double",
+        "specs": {
+          "max": "120",
+          "min": "-40",
+          "step": "0.01",
+          "unit": "摄氏度 / ℃"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "temp_threshold",
+      "name": "温度报警阈值",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "double",
+        "specs": {
+          "max": "50",
+          "min": "0",
+          "step": "0.1",
+          "unit": "摄氏度 / °C"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "led_1",
+      "name": "红色指示灯",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "bool",
+        "specs": {
+          "false": "关",
+          "true": "开"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "led_2",
+      "name": "绿色指示灯",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "bool",
+        "specs": {
+          "false": "关",
+          "true": "开"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "led_3",
+      "name": "蓝色指示灯",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "bool",
+        "specs": {
+          "false": "关",
+          "true": "开"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "buzzer_mode",
+      "name": "蜂鸣器模式",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "自动模式下，温度或湿度越界时鸣响",
+      "dataType": {
+        "type": "enum",
+        "specs": {
+          "0": "关闭",
+          "1": "开启",
+          "2": "自动报警"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "temp_min",
+      "name": "温度报警下限",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "double",
+        "specs": {
+          "min": "0",
+          "max": "50",
+          "step": "0.1",
+          "unit": "摄氏度 / °C"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "humidity_min",
+      "name": "湿度报警下限",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "double",
+        "specs": {
+          "min": "0",
+          "max": "100",
+          "step": "0.1",
+          "unit": "百分比 / %"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "humidity_max",
+      "name": "湿度报警上限",
+      "functionType": "u",
+      "accessMode": "rw",
+      "desc": "",
+      "dataType": {
+        "type": "double",
+        "specs": {
+          "min": "0",
+          "max": "100",
+          "step": "0.1",
+          "unit": "百分比 / %"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    },
+    {
+      "identifier": "buzzer_active",
+      "name": "蜂鸣器鸣响状态",
+      "functionType": "u",
+      "accessMode": "r",
+      "desc": "",
+      "dataType": {
+        "type": "bool",
+        "specs": {
+          "false": "静音",
+          "true": "鸣响"
+        }
+      },
+      "functionMode": "property",
+      "required": false
+    }
+  ],
+  "events": [],
+  "services": [],
+  "combs": []
+}
