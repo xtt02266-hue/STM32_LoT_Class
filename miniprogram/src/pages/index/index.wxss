@@ -1,0 +1,121 @@
+page {
+  background: #101d32;
+  color: #edf5ff;
+  font-family: system-ui, sans-serif;
+}
+
+.screen { padding: 26rpx 26rpx calc(116rpx + env(safe-area-inset-bottom)); }
+.hero, .section-top, .picker, .input-wrap { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; }
+.hero { min-height: 84rpx; margin-bottom: 25rpx; flex-wrap: wrap; }
+.device-name { margin-bottom: 6rpx; font-size: 33rpx; font-weight: 700; }
+.small { font-size: 23rpx; }
+.muted { color: #a5b9d2; }
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 16rpx;
+  border-radius: 99rpx;
+  background: #233650;
+  font-size: 22rpx;
+}
+.pill.live { color: #9af0ce; background: #193e3d; }
+.pill.idle { color: #ffd092; }
+.dot { width: 10rpx; height: 10rpx; border-radius: 50%; background: currentColor; }
+.notice, .alert { padding: 16rpx 20rpx; margin-bottom: 18rpx; border-radius: 14rpx; font-size: 24rpx; }
+.notice { color: #ffe2a4; background: #40332c; }
+.alert { color: #ffc2bf; background: #432d3d; }
+
+.panel { background: #17283f; border: 1rpx solid #293e59; border-radius: 22rpx; }
+.metrics { display: flex; gap: 16rpx; margin-bottom: 16rpx; }
+.metric { flex: 1; min-width: 0; padding: 22rpx; }
+.metric.warm { background: linear-gradient(145deg, #332f37, #192940 80%); }
+.metric.cool { background: linear-gradient(145deg, #1b3c47, #192940 80%); }
+.metric-label { font-size: 26rpx; }
+.reading { margin: 9rpx 0 6rpx; font-size: 53rpx; font-weight: 700; line-height: 1.15; }
+.warm .reading { color: #ffbe80; }
+.cool .reading { color: #75e2dc; }
+.unit { margin-left: 7rpx; font-size: 22rpx; font-weight: 500; }
+.caution { color: #ffcf93; }
+
+.section { margin-bottom: 16rpx; padding: 22rpx; }
+.section-top { min-height: 48rpx; margin-bottom: 17rpx; }
+.section-title { font-size: 29rpx; font-weight: 700; }
+.trend-header .section-title { flex: none; white-space: nowrap; }
+.led-list { display: flex; gap: 10rpx; }
+.metric-tabs, .range-list {
+  display: grid;
+  gap: 6rpx;
+  padding: 5rpx;
+  box-sizing: border-box;
+  border: 1rpx solid #293f5c;
+  border-radius: 14rpx;
+  background: #112238;
+}
+.metric-tabs { width: 224rpx; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.range-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.trend-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 56rpx;
+  border-radius: 9rpx;
+  color: #afc3dc;
+  font-size: 23rpx;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.trend-option.selected { color: #e4f0ff; background: #2b4d73; font-weight: 700; }
+.trend-option-pressed { opacity: 0.75; }
+button { box-sizing: border-box; margin: 0; font-weight: 500; }
+button::after { border: 0; }
+.text-button {
+  padding: 0 16rpx;
+  border-radius: 10rpx;
+  background: transparent;
+  color: #b5c9e1;
+  font-size: 22rpx;
+  line-height: 50rpx;
+}
+.chart-frame { position: relative; margin: 12rpx 0 5rpx; }
+.trend { display: block; width: 100%; height: 310rpx; }
+.chart-state { position: absolute; left: 0; right: 0; top: 38%; text-align: center; padding: 0 20rpx; font-size: 24rpx; }
+
+.led-button {
+  flex: 1;
+  min-width: 0;
+  padding: 15rpx 8rpx;
+  border: 1rpx solid #304662;
+  border-radius: 14rpx;
+  background: #1c304a;
+  color: #edf5ff;
+  text-align: center;
+  font-size: 26rpx;
+  line-height: 1.55;
+}
+.led-button[disabled] { opacity: 0.62; }
+.led-dot { width: 14rpx; height: 14rpx; margin: 6rpx auto; border-radius: 50%; background: #8090a5; }
+.red.lit .led-dot { background: #ff8190; box-shadow: 0 0 15rpx #ff8190; }
+.green.lit .led-dot { background: #8decaa; box-shadow: 0 0 15rpx #8decaa; }
+.blue.lit .led-dot { background: #84b8ff; box-shadow: 0 0 15rpx #84b8ff; }
+.picker, .input-wrap { padding: 0 17rpx; min-height: 74rpx; background: #112238; border-radius: 12rpx; font-size: 27rpx; }
+.limits { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 17rpx; }
+.limit-label { margin-bottom: 6rpx; }
+.input-wrap input { flex: 1; min-width: 0; }
+.save { margin-top: 20rpx; color: #0d2339; background: #9ccaff; border-radius: 12rpx; font-size: 28rpx; }
+.save[disabled] { color: #a5b9d2; background: #234061; }
+.feedback {
+  position: fixed;
+  z-index: 2;
+  bottom: calc(14rpx + env(safe-area-inset-bottom));
+  left: 26rpx;
+  right: 26rpx;
+  padding: 18rpx 20rpx;
+  color: #d5e8ff;
+  background: #25446a;
+  border: 1rpx solid #4e729e;
+  border-radius: 14rpx;
+  font-size: 24rpx;
+}
+.feedback-error { color: #ffd6d2; background: #542e42; border-color: #89526a; }

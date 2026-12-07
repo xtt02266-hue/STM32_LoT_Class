@@ -6,6 +6,8 @@
 
 ## 快速体验
 
+在 Windows 上双击项目根目录的 **[启动Web.cmd](启动Web.cmd)**。首次使用请先安装原生 Python 和 Node.js。脚本会按需运行安装脚本，服务就绪后自动打开浏览器。已有配置从 `web-dashboard/.env` 读取。再次双击会打开正在运行的控制台，按启动窗口中的 Ctrl+C 可停止服务。
+
 Windows 上准备原生 Python 3.10+ 和 Node.js 20+。从仓库根目录在 PowerShell 中运行以下命令。首次安装会根据模板生成本地配置，默认以模拟数据运行，离线于 OneNET 也能体验完整控制流程。
 
 ```powershell

@@ -1,0 +1,12 @@
+{
+  "pages": ["pages/index/index"],
+  "window": {
+    "navigationBarTitleText": "室内环境监测",
+    "navigationBarBackgroundColor": "#101d32",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#101d32",
+    "backgroundTextStyle": "dark",
+    "enablePullDownRefresh": true
+  },
+  "style": "v2"
+}

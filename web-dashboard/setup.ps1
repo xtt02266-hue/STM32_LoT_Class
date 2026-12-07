@@ -43,6 +43,7 @@ Write-Host "使用 Python：$python"
 if (-not (Test-Path ".venv\Scripts\python.exe") -and -not (Test-Path ".venv\bin\python.exe")) {
     Write-Host "创建虚拟环境 .venv ..."
     & $python -m venv .venv
+    if ($LASTEXITCODE -ne 0) { throw "创建 Python 虚拟环境失败" }
 }
 
 $venvPython = if (Test-Path ".venv\Scripts\python.exe") {
@@ -54,6 +55,7 @@ $venvPython = if (Test-Path ".venv\Scripts\python.exe") {
 Write-Host "安装后端依赖 ..."
 & $venvPython -m pip install --upgrade pip
 & $venvPython -m pip install -r "backend\requirements.txt"
+if ($LASTEXITCODE -ne 0) { throw "安装后端依赖失败" }
 if ($WithDev) {
     Write-Host "安装测试依赖（pytest / playwright）..."
     & $venvPython -m pip install -r "backend\requirements-dev.txt"
