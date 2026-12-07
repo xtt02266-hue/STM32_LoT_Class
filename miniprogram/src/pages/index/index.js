@@ -35,7 +35,11 @@ function formatMetric(metric, sample, now, staleAfter) {
 }
 
 function makeDraft(values = {}) {
-  return Object.fromEntries(LIMITS.map(({ id }) => [id, values[id] == null ? '' : String(values[id])]))
+  const draft = {}
+  for (const { id } of LIMITS) {
+    draft[id] = values[id] == null ? '' : String(values[id])
+  }
+  return draft
 }
 
 function readLimits(draft) {
@@ -238,7 +242,8 @@ Page({
   },
 
   resetLimits() {
-    this.setData({ draft: makeDraft(this.controls?.thresholds), editing: false })
+    const thresholds = this.controls && this.controls.thresholds
+    this.setData({ draft: makeDraft(thresholds), editing: false })
   },
 
   saveLimits() {

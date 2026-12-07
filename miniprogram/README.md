@@ -11,7 +11,7 @@
    & 'D:\vxtool\微信web开发者工具\cli.bat' open --project (Resolve-Path .\miniprogram).Path
    ```
 
-3. 模拟器默认请求 `http://127.0.0.1:8000`。如需更换地址，修改 `src/config.js` 中的 `apiBase`。
+3. 一键启动会将 `src/config.js` 的 `apiBase` 同步到服务地址。电脑连接 `15pm` 时使用热点 IPv4，其他网络使用本机地址。地址变化后重新编译，手机重新预览。真机测试时可以用手机浏览器打开启动窗口显示的地址，在末尾加上 `api/health` 检查连接。
 
 ## 手机扫码联调
 

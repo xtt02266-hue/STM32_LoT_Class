@@ -1,3 +1,3 @@
 module.exports = {
-  apiBase: 'http://127.0.0.1:8000',
+  apiBase: 'http://172.20.10.5:8000',
 }
