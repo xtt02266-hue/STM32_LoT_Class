@@ -4,6 +4,14 @@
 
 ![模拟模式下的桌面控制台，展示温湿度曲线、设备开关和报警阈值](docs/dashboard.png)
 
+## 微信小程序
+
+在手机上查看温湿度、采样时间和最近 15、30 或 60 分钟的趋势，也可以控制三路板载 LED、切换蜂鸣器模式和设置温湿度报警上下限。小程序与 Web 控制台共用 FastAPI 后端。导入项目和扫码调试见[小程序运行说明](miniprogram/README.md)。
+
+<img src="docs/miniprogram.png" width="390" alt="微信小程序界面预览，展示温湿度读数、历史曲线、三路 LED、蜂鸣器和报警阈值">
+
+*根据小程序源码渲染的界面预览，使用模拟数据。*
+
 ## 快速体验
 
 在 Windows 上双击项目根目录的 **[启动Web.cmd](启动Web.cmd)**。连到手机热点 `15pm` 时，脚本使用电脑在该热点上的 IPv4 地址启动 FastAPI，并为浏览器和微信小程序配置同一个地址。未检测到该热点时使用本机地址。地址变动后请在微信开发者工具重新编译，手机重新预览。再次双击会复用正在运行的服务。切换网络前，在启动窗口按 Ctrl+C 停止服务，再双击启动。
@@ -24,8 +32,8 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 | 方向 | 数据流 |
 | --- | --- |
-| 上报 | DHT11 → STM32F407 → ESP8266 → OneNET MQTT / OneJSON → FastAPI 查询属性 → Vue / ECharts |
-| 下发 | 浏览器 → FastAPI → OneNET 设置属性 → 设备执行 → MQTT 回执与属性回报 → 页面确认 |
+| 上报 | DHT11 → STM32F407 → ESP8266 → OneNET MQTT / OneJSON → FastAPI 查询属性 → Web 控制台和微信小程序 |
+| 下发 | Web 控制台或微信小程序 → FastAPI → OneNET 设置属性 → 设备执行 → MQTT 回执与属性回报 → 页面确认 |
 
 页面每 5 秒查询一次最新属性。任一属性在最近 30 秒内上报，页面即可显示 `live`。DHT11 读取失败时，固件仍会上报温度上限，所以排查传感器时应同时核对温湿度读数各自的时间戳和串口日志。
 
@@ -80,4 +88,5 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 | [Libraries](Libraries/) · [cmake](cmake/) | CMSIS、STM32 标准外设库、启动代码与链接脚本 |
 | [web-dashboard/backend](web-dashboard/backend/) | FastAPI、OneNET 客户端、模拟设备与后端测试 |
 | [web-dashboard/frontend](web-dashboard/frontend/) | Vue 3 控制台与 ECharts 曲线 |
+| [miniprogram](miniprogram/) | 微信小程序监测、控制与真机调试说明 |
 | [web-dashboard/e2e](web-dashboard/e2e/) | 浏览器验收和真实设备红灯验证脚本 |
