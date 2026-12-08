@@ -3,11 +3,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from './api'
 import HistoryChart from './components/HistoryChart.vue'
 import MetricCard from './components/MetricCard.vue'
+import ParticleBackdrop from './components/ParticleBackdrop.vue'
 
 const LEDS = [
-  { id: 'led_1', label: '红灯', code: 'led_1', tone: 'red' },
-  { id: 'led_2', label: '绿灯', code: 'led_2', tone: 'green' },
-  { id: 'led_3', label: '蓝灯', code: 'led_3', tone: 'blue' },
+  { id: 'led_1', label: '红灯', code: 'led_1', pin: 'PF6', tone: 'red' },
+  { id: 'led_2', label: '绿灯', code: 'led_2', pin: 'PF7', tone: 'green' },
+  { id: 'led_3', label: '蓝灯', code: 'led_3', pin: 'PF8', tone: 'blue' },
 ]
 
 const BUZZER_MODES = [
@@ -35,9 +36,14 @@ const nowTick = ref(Date.now())
 const lastOverviewAt = ref(0)
 const toasts = ref([])
 let toastSequence = 0
+const toastTimers = new Map()
 let pollTimer = null
 let clockTimer = null
 let waitTimer = null
+let isUnmounted = false
+let overviewEpoch = 0
+let overviewRequestSeq = 0
+let pendingOverviewRefresh = false
 
 /* ------------------------------------------------------------ 基础格式化 */
 function pad(value) {
@@ -62,22 +68,20 @@ function toNumber(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function formatThreshold(value) {
-  const parsed = toNumber(value)
-  return parsed === null ? '—' : parsed.toFixed(1)
-}
-
 function notify(message, tone = 'info') {
+  if (isUnmounted) return
   const id = ++toastSequence
   toasts.value.push({ id, message, tone })
-  window.setTimeout(() => {
+  const timer = window.setTimeout(() => {
+    toastTimers.delete(id)
+    if (isUnmounted) return
     toasts.value = toasts.value.filter((toast) => toast.id !== id)
   }, 4600)
+  toastTimers.set(id, timer)
 }
 
 /* ---------------------------------------------------------------- 头部状态 */
 const isMock = computed(() => Boolean(overview.value?.mock ?? health.value?.mock))
-const isReal = computed(() => backendChecked.value && !isMock.value)
 const deviceName = computed(
   () => overview.value?.device_name || health.value?.device_name || 'stm32f407_01',
 )
@@ -114,6 +118,7 @@ const statusClass = computed(() => {
   if (key === 'offline') return 'is-bad'
   return 'is-idle'
 })
+const isLinkLive = computed(() => backendOnline.value && dataStatus.value.key === 'live')
 const lastReportAgo = computed(() => {
   if (dataAge.value === null) return '暂无上报'
   if (dataAge.value < 2) return '刚刚'
@@ -122,6 +127,13 @@ const lastReportAgo = computed(() => {
   return `${(dataAge.value / 3600).toFixed(1)} 小时前`
 })
 const dataStale = computed(() => ['stale', 'offline'].includes(dataStatus.value.key))
+
+function isSensorStale(sensor) {
+  if (dataStale.value) return true
+  const ts = toNumber(sensor?.time)
+  if (!ts) return false
+  return Math.max(0, (nowTick.value - ts) / 1000) > staleAfter.value
+}
 
 /* ---------------------------------------------------------------- 传感器 */
 const temperatureSensor = computed(
@@ -134,17 +146,22 @@ const temperatureValue = computed(() => toNumber(temperatureSensor.value?.value)
 const humidityValue = computed(() => toNumber(humiditySensor.value?.value))
 const thresholds = computed(() => overview.value?.controls?.thresholds ?? {})
 
+const tempMinReported = computed(() => toNumber(thresholds.value.temp_min))
+const tempMaxReported = computed(() => toNumber(thresholds.value.temp_threshold))
+const humidityMinReported = computed(() => toNumber(thresholds.value.humidity_min))
+const humidityMaxReported = computed(() => toNumber(thresholds.value.humidity_max))
+
 const tempRangeHint = computed(() => {
-  const min = toNumber(thresholds.value.temp_min)
-  const max = toNumber(thresholds.value.temp_threshold)
+  const min = tempMinReported.value
+  const max = tempMaxReported.value
   if (min === null || max === null) return '报警区间等待设备回报'
-  return `报警区间 ${min.toFixed(1)} – ${max.toFixed(1)} °C`
+  return `安全区间 ${min.toFixed(1)} – ${max.toFixed(1)} °C`
 })
 const humidityRangeHint = computed(() => {
-  const min = toNumber(thresholds.value.humidity_min)
-  const max = toNumber(thresholds.value.humidity_max)
+  const min = humidityMinReported.value
+  const max = humidityMaxReported.value
   if (min === null || max === null) return '报警区间等待设备回报'
-  return `报警区间 ${min.toFixed(1)} – ${max.toFixed(1)} %RH`
+  return `安全区间 ${min.toFixed(1)} – ${max.toFixed(1)} %RH`
 })
 
 /* ---------------------------------------------------------------- 历史曲线 */
@@ -157,20 +174,31 @@ const historyError = ref('')
 const historyMeta = ref(null)
 let historyRequest = 0
 
+function computeDelta(series, liveValue) {
+  if (liveValue === null || !series.length) return null
+  const anchorIndex = Math.max(0, series.length - Math.min(series.length, 24))
+  const anchor = toNumber(series[anchorIndex]?.value)
+  if (anchor === null) return null
+  return liveValue - anchor
+}
+
+const tempDelta = computed(() => computeDelta(temperatureHistory.value, temperatureValue.value))
+const humidityDelta = computed(() => computeDelta(humidityHistory.value, humidityValue.value))
+
 const tempThresholds = computed(() => {
   const list = []
-  const min = toNumber(thresholds.value.temp_min)
-  const max = toNumber(thresholds.value.temp_threshold)
-  if (min !== null) list.push({ label: '下限', value: min, color: '#4aa8ff' })
-  if (max !== null) list.push({ label: '上限', value: max, color: '#ff9d62' })
+  const min = tempMinReported.value
+  const max = tempMaxReported.value
+  if (min !== null) list.push({ label: '下限', value: min, color: '#0f76b8' })
+  if (max !== null) list.push({ label: '上限', value: max, color: '#d62839' })
   return list
 })
 const humidityThresholds = computed(() => {
   const list = []
-  const min = toNumber(thresholds.value.humidity_min)
-  const max = toNumber(thresholds.value.humidity_max)
-  if (min !== null) list.push({ label: '下限', value: min, color: '#4aa8ff' })
-  if (max !== null) list.push({ label: '上限', value: max, color: '#45d8ff' })
+  const min = humidityMinReported.value
+  const max = humidityMaxReported.value
+  if (min !== null) list.push({ label: '下限', value: min, color: '#0f76b8' })
+  if (max !== null) list.push({ label: '上限', value: max, color: '#d62839' })
   return list
 })
 
@@ -185,27 +213,50 @@ function normalizeSeries(points) {
   return [...map.values()].sort((a, b) => a.time - b.time)
 }
 
+function pruneSeriesToWindow(points, minutes = historyMinutes.value, anchorTime = null) {
+  if (!points.length) return []
+  const latest = Math.max(
+    anchorTime ?? 0,
+    points[points.length - 1].time,
+    Date.now(),
+  )
+  const cutoff = latest - minutes * 60 * 1000
+  const filtered = points.filter((point) => point.time >= cutoff)
+  return filtered.length > 1800 ? filtered.slice(filtered.length - 1800) : filtered
+}
+
 async function loadHistory() {
   const requestId = ++historyRequest
+  const requestedMinutes = historyMinutes.value
   historyLoading.value = true
   historyError.value = ''
   try {
-    const data = await api.history(historyMinutes.value)
-    if (requestId !== historyRequest) return
-    temperatureHistory.value = normalizeSeries(data.series?.CurrentTemperature)
-    humidityHistory.value = normalizeSeries(data.series?.CurrentHumidity)
+    const data = await api.history(requestedMinutes)
+    if (isUnmounted || requestId !== historyRequest) return
+    temperatureHistory.value = pruneSeriesToWindow(
+      normalizeSeries(data.series?.CurrentTemperature),
+      requestedMinutes,
+    )
+    humidityHistory.value = pruneSeriesToWindow(
+      normalizeSeries(data.series?.CurrentHumidity),
+      requestedMinutes,
+    )
     historyMeta.value = data
   } catch (error) {
-    if (requestId !== historyRequest) return
+    if (isUnmounted || requestId !== historyRequest) return
     historyError.value = error.message
   } finally {
-    if (requestId === historyRequest) historyLoading.value = false
+    if (!isUnmounted && requestId === historyRequest) historyLoading.value = false
   }
 }
 
 function changeHistoryRange(minutes) {
   if (minutes === historyMinutes.value) return
   historyMinutes.value = minutes
+  // 切换窗口时先清空旧窗口数据，避免请求失败后把旧窗口数据误标成新窗口
+  temperatureHistory.value = []
+  humidityHistory.value = []
+  historyMeta.value = null
   loadHistory()
 }
 
@@ -213,27 +264,26 @@ function appendLivePoint(targetRef, time, value) {
   const timestamp = Number(time)
   const numeric = Number(value)
   if (!Number.isFinite(timestamp) || !Number.isFinite(numeric)) return
-  const points = targetRef.value
+  const points = [...targetRef.value]
   if (!points.length) {
-    targetRef.value = [{ time: timestamp, value: numeric }]
+    targetRef.value = pruneSeriesToWindow([{ time: timestamp, value: numeric }], historyMinutes.value, timestamp)
     return
   }
   const last = points[points.length - 1]
   if (timestamp === last.time) {
     points[points.length - 1] = { time: timestamp, value: numeric }
-    targetRef.value = [...points]
+    targetRef.value = pruneSeriesToWindow(points, historyMinutes.value, timestamp)
     return
   }
   if (timestamp < last.time) {
     if (points.some((point) => point.time === timestamp)) return
-    targetRef.value = [...points, { time: timestamp, value: numeric }].sort(
-      (a, b) => a.time - b.time,
-    )
+    points.push({ time: timestamp, value: numeric })
+    points.sort((a, b) => a.time - b.time)
+    targetRef.value = pruneSeriesToWindow(points, historyMinutes.value, last.time)
     return
   }
   points.push({ time: timestamp, value: numeric })
-  if (points.length > 1800) points.splice(0, points.length - 1800)
-  targetRef.value = [...points]
+  targetRef.value = pruneSeriesToWindow(points, historyMinutes.value, timestamp)
 }
 
 function appendLiveReadings(data) {
@@ -249,6 +299,10 @@ function appendLiveReadings(data) {
 
 function applyReportedValues(values) {
   if (!values || !overview.value?.controls) return
+  overviewEpoch += 1
+  const modeChanged =
+    'buzzer_mode' in values &&
+    values.buzzer_mode !== overview.value.controls.buzzer_mode
   for (const [identifier, value] of Object.entries(values)) {
     if (identifier in overview.value.controls.leds) {
       overview.value.controls.leds[identifier] = value
@@ -258,14 +312,30 @@ function applyReportedValues(values) {
       overview.value.controls.thresholds[identifier] = value
     }
   }
+  // 切换蜂鸣器模式但响应未携带 buzzer_active 时，不把旧模式的输出状态当成新模式实际输出
+  if (modeChanged && !('buzzer_active' in values)) {
+    overview.value.controls.buzzer_active = null
+  }
 }
 
 /* ---------------------------------------------------------------- 数据轮询 */
 async function refreshOverview({ silent = false } = {}) {
-  if (refreshing.value) return
+  if (isUnmounted) return
+  if (refreshing.value) {
+    pendingOverviewRefresh = true
+    return
+  }
   refreshing.value = true
+  const startEpoch = overviewEpoch
+  const seq = ++overviewRequestSeq
   try {
     const data = await api.overview()
+    if (isUnmounted || seq !== overviewRequestSeq) return
+    // 若请求在途期间本地已收到更新的控制确认，丢弃这份滞后快照并立即补一次新查询
+    if (startEpoch !== overviewEpoch) {
+      pendingOverviewRefresh = true
+      return
+    }
     overview.value = data
     backendOnline.value = true
     backendChecked.value = true
@@ -275,25 +345,36 @@ async function refreshOverview({ silent = false } = {}) {
     syncThresholdForm(data.controls)
     checkPending()
   } catch (error) {
+    if (isUnmounted || seq !== overviewRequestSeq) return
     backendOnline.value = false
     backendChecked.value = true
     globalError.value = error.message
     if (!silent) notify(error.message, 'error')
   } finally {
-    refreshing.value = false
-    loading.value = false
+    if (!isUnmounted) {
+      refreshing.value = false
+      loading.value = false
+      if (pendingOverviewRefresh) {
+        pendingOverviewRefresh = false
+        refreshOverview({ silent: true })
+      }
+    }
   }
 }
 
 async function loadHealth() {
+  if (isUnmounted) return
   try {
-    health.value = await api.health()
+    const data = await api.health()
+    if (isUnmounted) return
+    health.value = data
     backendOnline.value = true
   } catch (error) {
+    if (isUnmounted) return
     backendOnline.value = false
     globalError.value = error.message
   } finally {
-    backendChecked.value = true
+    if (!isUnmounted) backendChecked.value = true
   }
 }
 
@@ -320,7 +401,9 @@ function ledBusy(id) {
 function scheduleLedClear(id) {
   const ui = ledUi[id]
   if (ui.timer) window.clearTimeout(ui.timer)
+  if (isUnmounted) return
   ui.timer = window.setTimeout(() => {
+    if (isUnmounted) return
     if (ui.phase === 'success') {
       ui.phase = 'idle'
       ui.message = ''
@@ -359,6 +442,7 @@ async function toggleLed(id) {
   ui.target = target
   try {
     const result = await api.setLed(id, target)
+    if (isUnmounted) return
     if (!result.ok) {
       ledFailed(id, result.message || '下发失败。')
       notify(result.message || '下发失败。', 'error')
@@ -376,6 +460,7 @@ async function toggleLed(id) {
     ui.deadline = Date.now() + (Number(result.timeout_seconds) || 10) * 1000
     ensureWaitTimer()
   } catch (error) {
+    if (isUnmounted) return
     ledFailed(id, error.message)
     notify(error.message, 'error')
   }
@@ -440,7 +525,9 @@ function buzzerSucceeded(message) {
   buzzerUi.message = message
   buzzerUi.deadline = 0
   clearBuzzerTimer()
+  if (isUnmounted) return
   buzzerUi.timer = window.setTimeout(() => {
+    if (isUnmounted) return
     if (buzzerUi.phase === 'success') {
       buzzerUi.phase = 'idle'
       buzzerUi.message = ''
@@ -456,6 +543,7 @@ async function setBuzzer(mode) {
   buzzerUi.target = mode
   try {
     const result = await api.setBuzzer(mode)
+    if (isUnmounted) return
     if (!result.ok) {
       buzzerUi.phase = 'error'
       buzzerUi.message = result.message || '下发失败。'
@@ -474,6 +562,7 @@ async function setBuzzer(mode) {
     buzzerUi.deadline = Date.now() + (Number(result.timeout_seconds) || 10) * 1000
     ensureWaitTimer()
   } catch (error) {
+    if (isUnmounted) return
     buzzerUi.phase = 'error'
     buzzerUi.message = error.message
     notify(error.message, 'error')
@@ -512,6 +601,32 @@ const thresholdFeedback = reactive({ tone: '', text: '' })
 const lastThresholds = ref(null)
 const thresholdLocked = computed(
   () => thresholdSaving.value || thresholdPending.value?.phase === 'waiting',
+)
+
+function buildRangePreview(minRaw, maxRaw, liveVal, scaleMax) {
+  const lo = toNumber(minRaw)
+  const hi = toNumber(maxRaw)
+  const clampPct = (v) => Math.max(0, Math.min(100, (v / scaleMax) * 100))
+  const validBand = lo !== null && hi !== null && lo <= hi
+  const start = validBand ? Math.round(clampPct(lo) * 100) / 100 : 0
+  const end = validBand ? Math.round(clampPct(hi) * 100) / 100 : 0
+  const width = validBand ? Math.max(0, Math.min(100 - start, Math.round((end - start) * 100) / 100)) : 0
+  return {
+    bandStyle: validBand
+      ? {
+          left: `${start.toFixed(2)}%`,
+          width: `${width.toFixed(2)}%`,
+        }
+      : { left: '0%', width: '0%' },
+    pinStyle: liveVal !== null ? { left: `${clampPct(liveVal).toFixed(2)}%` } : null,
+  }
+}
+
+const tempPreview = computed(() =>
+  buildRangePreview(thresholdForm.temp_min, thresholdForm.temp_threshold, temperatureValue.value, 50),
+)
+const humidityPreview = computed(() =>
+  buildRangePreview(thresholdForm.humidity_min, thresholdForm.humidity_max, humidityValue.value, 100),
 )
 
 function syncThresholdForm(controls, force = false) {
@@ -612,6 +727,7 @@ async function saveThresholds() {
   thresholdFeedback.text = '四项阈值正在一次提交…'
   try {
     const result = await api.setThresholds(payload)
+    if (isUnmounted) return
     if (!result.ok) {
       thresholdSaving.value = false
       thresholdFeedback.tone = 'error'
@@ -639,6 +755,7 @@ async function saveThresholds() {
     }
     ensureWaitTimer()
   } catch (error) {
+    if (isUnmounted) return
     thresholdSaving.value = false
     thresholdFeedback.tone = 'error'
     thresholdFeedback.text = error.message
@@ -706,16 +823,21 @@ function stopWaitTimer() {
 }
 
 function ensureWaitTimer() {
-  if (waitTimer) return
+  if (isUnmounted || waitTimer) return
   waitTimer = window.setInterval(waitTick, 1200)
   waitTick()
 }
 
 async function waitTick() {
+  if (isUnmounted) {
+    stopWaitTimer()
+    return
+  }
   const now = Date.now()
   checkPending()
   if (hasPending() && now - lastOverviewAt.value > 1400) {
     await refreshOverview({ silent: true })
+    if (isUnmounted) return
     checkPending()
   }
   if (!hasPending()) stopWaitTimer()
@@ -723,14 +845,16 @@ async function waitTick() {
 
 /* --------------------------------------------------------------- 生命周期 */
 function onVisibilityChange() {
-  if (!document.hidden) {
+  if (!isUnmounted && !document.hidden) {
     refreshOverview({ silent: true })
   }
 }
 
 onMounted(async () => {
   await loadHealth()
+  if (isUnmounted) return
   await Promise.all([refreshOverview(), loadHistory()])
+  if (isUnmounted) return
   pollTimer = window.setInterval(() => refreshOverview({ silent: true }), 5000)
   clockTimer = window.setInterval(() => {
     nowTick.value = Date.now()
@@ -739,9 +863,13 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
+  pendingOverviewRefresh = false
   if (pollTimer) window.clearInterval(pollTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   stopWaitTimer()
+  for (const timer of toastTimers.values()) window.clearTimeout(timer)
+  toastTimers.clear()
   for (const led of LEDS) {
     if (ledUi[led.id].timer) window.clearTimeout(ledUi[led.id].timer)
   }
@@ -751,25 +879,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <ParticleBackdrop />
   <div class="app-shell">
-    <div class="ambient ambient-a" aria-hidden="true"></div>
-    <div class="ambient ambient-b" aria-hidden="true"></div>
-    <div class="grid-overlay" aria-hidden="true"></div>
-
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="none">
-            <path d="M32 4 57 18v28L32 60 7 46V18Z" stroke="currentColor" stroke-width="1.4" opacity=".55" />
-            <path d="M32 12 49 22v20L32 52 15 42V22Z" stroke="currentColor" stroke-width="1.2" opacity=".8" />
-            <path d="M22 38V29M29 38V24M36 38V31M43 38V20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
-            <circle cx="43" cy="20" r="2.5" fill="currentColor" />
+          <svg viewBox="0 0 36 36" fill="none">
+            <path d="M9 25V19M15 25V13M21 25V16M27 25V10" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
+            <rect x="25.5" y="6" width="3" height="3" fill="currentColor" />
           </svg>
         </div>
         <div class="brand-copy">
-          <p class="eyebrow">STM32F407 · ONENET THINGMODEL</p>
+          <p class="eyebrow">ENDFIELD // STM32F407 · ONENET THINGMODEL</p>
           <h1>云岚环境监控中枢</h1>
-          <p class="brand-sub">ENVIRONMENT TELEMETRY &amp; CONTROL CONSOLE</p>
         </div>
       </div>
 
@@ -781,16 +903,37 @@ onBeforeUnmount(() => {
           <i aria-hidden="true"></i>{{ dataStatus.label }}
         </span>
         <span class="time-chip">
-          <span>最后上报</span>
+          <span class="time-label">最后上报</span>
           <strong>{{ formatTime(lastReportTime) }}</strong>
           <small>{{ lastReportAgo }}</small>
         </span>
+        <button
+          type="button"
+          class="refresh-btn"
+          :class="{ spinning: refreshing }"
+          :disabled="refreshing"
+          title="立即同步最新数据"
+          aria-label="立即同步最新数据"
+          @click="manualRefresh"
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M16.2 10a6.2 6.2 0 1 1-1.56-4.12M16.2 4.2v3.1h-3.1"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
       </div>
 
       <div class="identity">
-        <span class="identity-label">DEVICE</span>
-        <strong>{{ deviceName }}</strong>
-        <span class="identity-product">{{ productId }}</span>
+        <span class="identity-dot" :class="{ live: isLinkLive }" aria-hidden="true"></span>
+        <div class="identity-copy">
+          <strong>{{ deviceName }}</strong>
+          <span class="identity-product">{{ productId }}</span>
+        </div>
       </div>
     </header>
 
@@ -821,9 +964,14 @@ onBeforeUnmount(() => {
             :value="temperatureValue"
             unit="°C"
             :time="temperatureSensor?.time"
-            :stale="dataStale && temperatureValue !== null"
+            :stale="temperatureValue !== null && isSensorStale(temperatureSensor)"
             :hint="tempRangeHint"
             :history-count="temperatureHistory.length"
+            :min-threshold="tempMinReported"
+            :max-threshold="tempMaxReported"
+            :scale-min="0"
+            :scale-max="50"
+            :delta="tempDelta"
           />
           <MetricCard
             title="当前湿度"
@@ -832,9 +980,14 @@ onBeforeUnmount(() => {
             :value="humidityValue"
             unit="%RH"
             :time="humiditySensor?.time"
-            :stale="dataStale && humidityValue !== null"
+            :stale="humidityValue !== null && isSensorStale(humiditySensor)"
             :hint="humidityRangeHint"
             :history-count="humidityHistory.length"
+            :min-threshold="humidityMinReported"
+            :max-threshold="humidityMaxReported"
+            :scale-min="0"
+            :scale-max="100"
+            :delta="humidityDelta"
           />
         </div>
 
@@ -844,19 +997,21 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="range-row">
-          <span class="range-label">HISTORY WINDOW</span>
-          <div class="range-buttons" role="group" aria-label="历史时间范围">
-            <button
-              v-for="option in historyOptions"
-              :key="option"
-              type="button"
-              class="range-button"
-              :class="{ active: historyMinutes === option }"
-              :aria-pressed="historyMinutes === option"
-              @click="changeHistoryRange(option)"
-            >
-              {{ option }} 分钟
-            </button>
+          <div class="range-left">
+            <span class="range-label">时间窗口</span>
+            <div class="range-buttons" role="group" aria-label="历史时间范围">
+              <button
+                v-for="option in historyOptions"
+                :key="option"
+                type="button"
+                class="range-button"
+                :class="{ active: historyMinutes === option }"
+                :aria-pressed="historyMinutes === option"
+                @click="changeHistoryRange(option)"
+              >
+                {{ option }} 分钟
+              </button>
+            </div>
           </div>
           <span class="range-hint">按设备上报时间 · 单页 ≤ 100 条</span>
         </div>
@@ -864,106 +1019,152 @@ onBeforeUnmount(() => {
         <article class="panel chart-panel">
           <HistoryChart
             title="温度趋势"
-            subtitle="TEMPERATURE TELEMETRY"
+            subtitle="TEMP TELEMETRY"
             unit="°C"
-            color="#ff9d62"
+            color="#dc582a"
+            raw-color="#b85a3a"
             :data="temperatureHistory"
             :thresholds="tempThresholds"
             :loading="historyLoading"
-            :range-label="`RECENT ${historyMinutes} MIN`"
+            :range-label="`${historyMinutes} MIN`"
           />
         </article>
 
         <article class="panel chart-panel">
           <HistoryChart
             title="湿度趋势"
-            subtitle="HUMIDITY TELEMETRY"
+            subtitle="HUMID TELEMETRY"
             unit="%RH"
-            color="#45d8ff"
+            color="#0f76b8"
+            raw-color="#4e7fa3"
             :data="humidityHistory"
             :thresholds="humidityThresholds"
             :loading="historyLoading"
-            :range-label="`RECENT ${historyMinutes} MIN`"
+            :range-label="`${historyMinutes} MIN`"
           />
         </article>
       </section>
 
       <aside class="right-column" aria-label="设备状态与控制">
-        <section class="panel link-panel">
+        <!-- 动态数据链路可视化 -->
+        <section class="panel link-panel" :class="{ 'is-live': isLinkLive }">
           <header class="panel-head">
-            <div>
+            <div class="panel-title">
               <span class="panel-index">LINK</span>
-              <h2>数据链路</h2>
+              <h2>实时数据链路</h2>
             </div>
-            <span class="panel-note">{{ isMock ? 'SIMULATED' : 'CLOUD' }}</span>
+            <span class="panel-pill" :class="{ live: isLinkLive }">
+              <i aria-hidden="true"></i>{{ isMock ? 'SIMULATED' : 'ONENET CLOUD' }}
+            </span>
           </header>
-          <div class="link-row">
-            <span class="link-tag up">UP</span>
-            <p>DHT11 → STM32 → OneNET</p>
-            <em>约 5 秒</em>
+
+          <div class="pipeline" aria-label="数据流向">
+            <div class="pipe-track" aria-hidden="true"></div>
+            <div class="pipe-node">
+              <span class="node-core"></span>
+              <strong>DHT11</strong>
+              <small>采集</small>
+            </div>
+            <div class="pipe-node">
+              <span class="node-core"></span>
+              <strong>STM32</strong>
+              <small>控制</small>
+            </div>
+            <div class="pipe-node">
+              <span class="node-core"></span>
+              <strong>OneNET</strong>
+              <small>云端</small>
+            </div>
+            <div class="pipe-node">
+              <span class="node-core"></span>
+              <strong>中枢</strong>
+              <small>交互</small>
+            </div>
           </div>
-          <div class="link-row">
-            <span class="link-tag down">DOWN</span>
-            <p>浏览器 → 后端 → OneNET → STM32</p>
-            <em>属性设置</em>
+
+          <div class="link-rows">
+            <div class="link-row">
+              <span class="link-tag up">上行</span>
+              <p>DHT11 → STM32 → OneNET</p>
+              <em>约 5 秒</em>
+            </div>
+            <div class="link-row">
+              <span class="link-tag down">下行</span>
+              <p>浏览器 → 后端 → OneNET → STM32</p>
+              <em>属性确认</em>
+            </div>
           </div>
+
           <div class="link-meta">
             <span>最后上报 {{ formatFullTime(lastReportTime) }}</span>
-            <span>{{ lastReportAgo }}</span>
+            <strong>{{ lastReportAgo }}</strong>
           </div>
-          <p class="link-note">OneNET 未提供简化的实时在线标记，本页以最后上报时间判断数据是否陈旧（阈值 {{ staleAfter }} 秒）。</p>
+          <p class="link-note">以最后上报时间判断在线新鲜度（超过 {{ staleAfter }} 秒标记陈旧）。</p>
         </section>
 
+        <!-- 三路发光灯光控制 -->
         <section class="panel control-panel">
           <header class="panel-head">
-            <div>
+            <div class="panel-title">
               <span class="panel-index">01</span>
-              <h2>三路灯光</h2>
+              <h2>三路板载灯光</h2>
             </div>
             <span class="panel-note">独立下发</span>
           </header>
 
           <div class="led-list">
-            <div v-for="led in LEDS" :key="led.id" class="led-item" :class="led.tone">
-              <div class="led-identity">
-                <span class="led-lamp" aria-hidden="true"></span>
-                <div>
-                  <strong>{{ led.label }}</strong>
-                  <span>{{ led.code }}</span>
+            <div
+              v-for="led in LEDS"
+              :key="led.id"
+              class="led-item"
+              :class="[led.tone, { 'is-on': ledReported(led.id) === true, 'is-busy': ledBusy(led.id) }]"
+            >
+              <div class="led-main-row">
+                <div class="led-identity">
+                  <span class="led-lamp" aria-hidden="true"></span>
+                  <div class="led-copy">
+                    <strong>{{ led.label }}</strong>
+                    <span>{{ led.code }} · {{ led.pin }}</span>
+                  </div>
+                </div>
+
+                <div class="led-right">
+                  <span class="led-state" :class="{ on: ledReported(led.id) === true }">
+                    <i aria-hidden="true"></i>
+                    {{ ledReported(led.id) === null ? '等待回报' : ledReported(led.id) ? '已开启' : '已关闭' }}
+                  </span>
+                  <button
+                    type="button"
+                    class="switch"
+                    role="switch"
+                    :aria-checked="ledReported(led.id) === true"
+                    :aria-label="`${led.label}开关`"
+                    :disabled="ledBusy(led.id) || ledReported(led.id) === null"
+                    :class="{ on: ledReported(led.id) === true }"
+                    @click="toggleLed(led.id)"
+                  >
+                    <span class="switch-track"><span class="switch-knob"></span></span>
+                  </button>
                 </div>
               </div>
-              <span class="led-state" :class="{ on: ledReported(led.id) === true }">
-                <i aria-hidden="true"></i>
-                {{ ledReported(led.id) === null ? '等待回报' : ledReported(led.id) ? '已开启' : '已关闭' }}
-              </span>
-              <button
-                type="button"
-                class="switch"
-                role="switch"
-                :aria-checked="ledReported(led.id) === true"
-                :aria-label="`${led.label}开关`"
-                :disabled="ledBusy(led.id) || ledReported(led.id) === null"
-                :class="{ on: ledReported(led.id) === true }"
-                @click="toggleLed(led.id)"
-              >
-                <span class="switch-track"><span class="switch-knob"></span></span>
-              </button>
+
               <p v-if="ledUi[led.id].message" class="action-note" :class="`tone-${ledUi[led.id].phase}`">
                 <span v-if="['sending', 'waiting'].includes(ledUi[led.id].phase)" class="mini-spinner" aria-hidden="true"></span>
                 {{ ledUi[led.id].message }}
               </p>
             </div>
           </div>
-          <p class="panel-footnote">开关只提交对应的一个字段；显示的是设备最近一次回报状态，不做乐观翻转。</p>
+          <p class="panel-footnote">开关仅提交对应一路字段；显示状态严格以设备回报为准，不做假翻转。</p>
         </section>
 
-        <section class="panel buzzer-panel">
+        <!-- 声学蜂鸣器模块 -->
+        <section class="panel buzzer-panel" :class="{ 'is-ringing': buzzerActive === true }">
           <header class="panel-head">
-            <div>
+            <div class="panel-title">
               <span class="panel-index">02</span>
-              <h2>蜂鸣器</h2>
+              <h2>蜂鸣器告警</h2>
             </div>
-            <span class="panel-note">buzzer_mode</span>
+            <span class="panel-note">PG7 · buzzer_mode</span>
           </header>
 
           <div class="mode-grid" role="radiogroup" aria-label="蜂鸣器模式">
@@ -984,12 +1185,17 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div class="buzzer-live">
-            <div>
-              <span class="live-label">实际输出</span>
-              <strong :class="{ ringing: buzzerActive === true }">
-                {{ buzzerActive === null ? '等待回报' : buzzerActive ? '正在鸣响' : '静音' }}
-              </strong>
+          <div class="buzzer-live" :class="{ ringing: buzzerActive === true }">
+            <div class="buzzer-live-left">
+              <div class="soundwave" :class="{ active: buzzerActive === true }" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div>
+                <span class="live-label">实际输出</span>
+                <strong :class="{ ringing: buzzerActive === true }">
+                  {{ buzzerActive === null ? '等待回报' : buzzerActive ? '正在鸣响' : '静音' }}
+                </strong>
+              </div>
             </div>
             <span class="buzzer-pill" :class="{ active: buzzerActive === true }">
               <i aria-hidden="true"></i>{{ buzzerModeLabel }}
@@ -1000,12 +1206,13 @@ onBeforeUnmount(() => {
             <span v-if="['sending', 'waiting'].includes(buzzerUi.phase)" class="mini-spinner" aria-hidden="true"></span>
             {{ buzzerUi.message }}
           </p>
-          <p class="panel-footnote">自动报警模式下，任一温湿度越过阈值即鸣响；实际状态以 buzzer_active 为准。</p>
+          <p class="panel-footnote">自动报警模式下，温湿度任一越界即鸣响；实际状态以设备回报为准。</p>
         </section>
 
+        <!-- 报警阈值面板 -->
         <section class="panel threshold-panel">
           <header class="panel-head">
-            <div>
+            <div class="panel-title">
               <span class="panel-index">03</span>
               <h2>报警阈值</h2>
             </div>
@@ -1015,8 +1222,12 @@ onBeforeUnmount(() => {
           <form class="threshold-form" novalidate @submit.prevent="saveThresholds">
             <fieldset class="threshold-group" :disabled="thresholdLocked">
               <div class="threshold-group-head">
-                <span>温度区间</span>
-                <em>0 – 50 °C / 步长 0.1</em>
+                <span class="group-title"><i class="dot-temp" aria-hidden="true"></i>温度区间</span>
+                <em>0 – 50 °C</em>
+              </div>
+              <div class="mini-range-bar temp" aria-hidden="true">
+                <span class="mini-range-band" :style="tempPreview.bandStyle"></span>
+                <span v-if="tempPreview.pinStyle" class="mini-range-pin" :style="tempPreview.pinStyle"></span>
               </div>
               <div class="threshold-inputs">
                 <label class="field">
@@ -1036,7 +1247,7 @@ onBeforeUnmount(() => {
                     <em>°C</em>
                   </span>
                 </label>
-                <span class="range-dash" aria-hidden="true">—</span>
+                <span class="range-dash" aria-hidden="true">–</span>
                 <label class="field">
                   <span>上限</span>
                   <span class="input-wrap" :class="{ invalid: thresholdErrors.temp_threshold }">
@@ -1061,8 +1272,12 @@ onBeforeUnmount(() => {
 
             <fieldset class="threshold-group" :disabled="thresholdLocked">
               <div class="threshold-group-head">
-                <span>湿度区间</span>
-                <em>0 – 100 %RH / 步长 0.1</em>
+                <span class="group-title"><i class="dot-humid" aria-hidden="true"></i>湿度区间</span>
+                <em>0 – 100 %RH</em>
+              </div>
+              <div class="mini-range-bar humid" aria-hidden="true">
+                <span class="mini-range-band" :style="humidityPreview.bandStyle"></span>
+                <span v-if="humidityPreview.pinStyle" class="mini-range-pin" :style="humidityPreview.pinStyle"></span>
               </div>
               <div class="threshold-inputs">
                 <label class="field">
@@ -1082,7 +1297,7 @@ onBeforeUnmount(() => {
                     <em>%RH</em>
                   </span>
                 </label>
-                <span class="range-dash" aria-hidden="true">—</span>
+                <span class="range-dash" aria-hidden="true">–</span>
                 <label class="field">
                   <span>上限</span>
                   <span class="input-wrap" :class="{ invalid: thresholdErrors.humidity_max }">
@@ -1136,7 +1351,7 @@ onBeforeUnmount(() => {
 
     <footer class="app-footer">
       <span>数据源：{{ overview?.source_label || (isMock ? '模拟数据' : 'OneNET 物模型') }} · 轮询 5 秒 · 历史分页 ≤ 100 条/页</span>
-      <span class="footer-code">{{ isMock ? 'SIMULATION' : 'ONENET CLOUD' }} · DASHBOARD v1.0</span>
+      <span class="footer-code">{{ isMock ? 'SIMULATION' : 'ONENET' }} // ENDFIELD INDUSTRIAL v3.0</span>
     </footer>
 
     <div class="toast-stack" aria-live="polite">
@@ -1151,54 +1366,63 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 布局 */
+/* ================================================================ 全屏弹性容器 */
 .app-shell {
   position: relative;
   z-index: 1;
-  width: min(1620px, 100%);
-  margin: 0 auto;
-  padding: 22px 28px 24px;
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 18px 16px;
 }
 
+/* ================================================================ 终末地顶栏 */
 .topbar {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(330px, 1.1fr) auto auto;
+  grid-template-columns: minmax(260px, 1fr) auto auto;
   align-items: center;
-  gap: 26px;
-  padding: 12px 20px 16px;
-  border-bottom: 1px solid rgba(63, 168, 226, 0.22);
+  gap: 18px;
+  padding: 12px 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-top: 4px solid var(--ink-black);
+  box-shadow: var(--shadow-card);
 }
 
 .topbar::after {
   content: '';
   position: absolute;
   left: 0;
-  bottom: -1px;
-  width: 34%;
-  height: 1px;
-  background: linear-gradient(90deg, #45d8ff, transparent);
-  box-shadow: 0 0 8px rgba(69, 216, 255, 0.55);
+  top: -4px;
+  width: 96px;
+  height: 4px;
+  background: var(--ef-yellow);
+  pointer-events: none;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
 }
 
 .brand-mark {
-  width: 56px;
-  height: 56px;
-  color: #45d8ff;
-  filter: drop-shadow(0 0 10px rgba(69, 216, 255, 0.3));
+  width: 40px;
+  height: 40px;
+  background: var(--ef-yellow);
+  color: var(--ink-black);
+  border: 1px solid var(--ink-black);
+  display: grid;
+  place-items: center;
   flex: 0 0 auto;
 }
 
 .brand-mark svg {
-  width: 100%;
-  height: 100%;
+  width: 30px;
+  height: 30px;
 }
 
 .brand-copy {
@@ -1206,36 +1430,28 @@ onBeforeUnmount(() => {
 }
 
 .eyebrow {
-  margin: 0 0 4px;
-  font-family: 'Bahnschrift', 'DIN Alternate', monospace;
-  font-size: 9px;
-  letter-spacing: 0.24em;
-  color: #5c87a8;
+  margin: 0 0 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-muted);
 }
 
 .brand h1 {
   margin: 0;
-  font-size: clamp(21px, 2vw, 30px);
-  font-weight: 500;
-  letter-spacing: 0.18em;
+  font-size: clamp(19px, 1.6vw, 23px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
   line-height: 1.15;
-  color: #e9f9ff;
-  text-shadow: 0 0 30px rgba(69, 216, 255, 0.22);
+  color: var(--ink-black);
   white-space: nowrap;
-}
-
-.brand-sub {
-  margin: 4px 0 0;
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.18em;
-  color: #3f6987;
 }
 
 .top-status {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -1244,228 +1460,284 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 27px;
-  padding: 0 10px;
-  border: 1px solid rgba(93, 137, 170, 0.24);
-  background: rgba(7, 24, 44, 0.56);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: #88a9c4;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-dark);
   white-space: nowrap;
 }
 
 .status-chip i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #6687a1;
+  width: 7px;
+  height: 7px;
+  background: var(--ink-muted);
 }
 
 .status-chip.is-ok {
-  border-color: rgba(69, 240, 178, 0.28);
-  color: #9fe7cc;
+  border-color: rgba(18, 138, 86, 0.34);
+  background: rgba(18, 138, 86, 0.07);
+  color: var(--accent-ok);
 }
 
 .status-chip.is-ok i {
-  background: #45f0b2;
-  box-shadow: 0 0 8px #45f0b2;
+  background: var(--accent-ok);
 }
 
 .status-chip.is-warn {
-  border-color: rgba(255, 193, 92, 0.34);
-  color: #ffd28a;
+  border-color: rgba(181, 123, 0, 0.38);
+  background: rgba(244, 230, 0, 0.22);
+  color: #6b4900;
 }
 
 .status-chip.is-warn i {
-  background: #ffc15c;
-  box-shadow: 0 0 8px #ffc15c;
+  background: var(--accent-warn);
 }
 
 .status-chip.is-bad {
-  border-color: rgba(255, 93, 115, 0.38);
-  color: #ff9dab;
+  border-color: var(--accent-danger);
+  background: var(--accent-danger);
+  color: #ffffff;
 }
 
 .status-chip.is-bad i {
-  background: #ff5d73;
-  box-shadow: 0 0 8px #ff5d73;
-  animation: blink 1.5s ease-in-out infinite;
-}
-
-.status-chip.is-idle {
-  color: #7f9db6;
+  background: var(--ef-yellow);
 }
 
 .time-chip {
-  display: flex;
-  align-items: baseline;
+  display: inline-flex;
+  align-items: center;
   gap: 7px;
-  height: 27px;
-  padding: 0 10px;
-  border-left: 1px solid rgba(93, 137, 170, 0.22);
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 
-.time-chip > span {
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  color: #587b98;
-}
-
 .time-chip strong {
-  font-family: 'Bahnschrift', monospace;
-  font-size: 14px;
-  font-weight: 500;
-  color: #cfeafa;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink-black);
   font-variant-numeric: tabular-nums;
 }
 
 .time-chip small {
-  font-size: 9px;
-  color: #5d809e;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-muted);
 }
 
+.refresh-btn {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ink-black);
+  background: var(--bg-surface);
+  color: var(--ink-black);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  background: var(--ink-black);
+  color: var(--ef-yellow);
+}
+
+.refresh-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.refresh-btn.spinning svg {
+  animation: spin 0.85s linear infinite;
+}
+
+/* 纯黑重结构设备铭牌 */
 .identity {
-  min-width: 150px;
-  padding-left: 18px;
-  border-left: 1px solid rgba(93, 137, 170, 0.22);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 12px;
+  background: var(--ink-black);
+  color: #ffffff;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
+.identity-dot {
+  width: 7px;
+  height: 7px;
+  background: #6b7280;
+}
+
+.identity-dot.live {
+  background: var(--ef-yellow);
+}
+
+.identity-copy {
+  display: flex;
+  flex-direction: column;
   text-align: right;
 }
 
-.identity-label {
-  display: block;
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.22em;
-  color: #4e718e;
-}
-
-.identity strong {
-  display: block;
-  margin-top: 3px;
-  font-family: 'Bahnschrift', monospace;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  color: #d8f1ff;
+.identity-copy strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
 }
 
 .identity-product {
-  display: block;
-  margin-top: 2px;
-  font-family: monospace;
-  font-size: 9px;
-  color: #4f7591;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ef-yellow);
+  letter-spacing: 0.06em;
 }
 
-/* 模拟模式提示 */
+/* ================================================================ 标志性黄黑斜纹模拟警示带 */
 .mock-banner {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 14px;
-  margin: 14px 0 0;
-  padding: 9px 14px;
-  border: 1px dashed rgba(255, 193, 92, 0.4);
-  background:
-    repeating-linear-gradient(135deg, rgba(255, 193, 92, 0.045) 0 12px, transparent 12px 24px),
-    rgba(24, 22, 14, 0.36);
-  color: #ffd28a;
-  font-size: 11px;
+  margin-top: 14px;
+  padding: 9px 16px 9px 26px;
+  background: #fffdf0;
+  border: 1px solid #d4c400;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.mock-banner::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--ef-yellow),
+    var(--ef-yellow) 6px,
+    var(--ink-black) 6px,
+    var(--ink-black) 12px
+  );
 }
 
 .mock-flag {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
-  padding: 4px 9px;
-  border: 1px solid rgba(255, 193, 92, 0.5);
-  background: rgba(255, 193, 92, 0.12);
-  font-family: 'Bahnschrift', monospace;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: #ffd88f;
+  padding: 3px 9px;
+  background: var(--ink-black);
+  color: var(--ef-yellow);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 .mock-flag i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #ffc15c;
-  box-shadow: 0 0 8px #ffc15c;
-  animation: blink 1.8s ease-in-out infinite;
+  width: 6px;
+  height: 6px;
+  background: var(--ef-yellow);
 }
 
 .mock-banner p {
   margin: 0;
-  flex: 1;
-  line-height: 1.5;
-  color: #c6a96f;
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-dark);
+  overflow-wrap: anywhere;
 }
 
 .mock-code {
-  font-family: monospace;
-  font-size: 9px;
-  letter-spacing: 0.18em;
-  color: #8c774b;
-  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 /* 错误横幅 */
 .error-banner {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   margin-top: 14px;
-  padding: 11px 14px;
-  border: 1px solid rgba(255, 93, 115, 0.36);
-  background: rgba(64, 13, 25, 0.34);
+  padding: 12px 16px;
+  border: 1px solid var(--accent-danger);
+  border-left: 5px solid var(--accent-danger);
+  background: #fff5f6;
 }
 
 .error-icon {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
-  border: 1px solid rgba(255, 93, 115, 0.6);
-  color: #ff8a9b;
-  font-family: monospace;
-  font-size: 14px;
+  background: var(--accent-danger);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  flex: 0 0 auto;
 }
 
 .error-copy {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 
 .error-copy strong {
   display: block;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: #ff9dab;
+  font-size: 13px;
+  color: var(--accent-danger);
 }
 
 .error-copy p {
-  margin: 3px 0 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #d99ba5;
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-dark);
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
-/* 主布局 */
+/* ================================================================ 全屏弹性两栏布局 */
 .layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.72fr) minmax(350px, 0.92fr);
+  flex: 1 1 auto;
+  display: flex;
+  align-items: stretch;
   gap: 16px;
-  margin-top: 16px;
-  align-items: start;
+  margin-top: 14px;
+  min-height: 0;
 }
 
-.left-column,
+.left-column {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
 .right-column {
+  flex: 0 0 clamp(360px, 28vw, 480px);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1473,184 +1745,350 @@ onBeforeUnmount(() => {
 }
 
 .metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
   gap: 14px;
 }
 
-.panel {
-  position: relative;
-  padding: 15px 16px 14px;
-  border: 1px solid rgba(54, 137, 191, 0.28);
-  background:
-    linear-gradient(145deg, rgba(9, 31, 57, 0.82), rgba(3, 14, 28, 0.86));
-  box-shadow: inset 0 0 60px rgba(28, 102, 155, 0.035);
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
-}
-
-.panel::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 16px;
-  width: 44px;
-  height: 1px;
-  background: #45d8ff;
-  opacity: 0.65;
-  box-shadow: 0 0 7px rgba(69, 216, 255, 0.6);
+.metrics-grid > :deep(*) {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .chart-panel {
-  padding: 14px 16px 4px;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.right-column > .threshold-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.right-column > .threshold-panel .threshold-form {
+  flex: 1 1 auto;
+  justify-content: space-between;
+}
+
+/* ================================================================ 终末地硬朗切角面板 */
+.panel {
+  position: relative;
+  padding: 18px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+  transition: border-color 0.2s ease;
+}
+
+.panel::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  background: linear-gradient(135deg, transparent 48%, var(--border-default) 50%, var(--bg-canvas) 54%);
+  pointer-events: none;
+}
+
+.panel:hover {
+  border-color: var(--border-default);
 }
 
 .panel-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 11px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.panel-head > div {
-  display: flex;
-  align-items: baseline;
+.panel-title {
+  display: inline-flex;
+  align-items: center;
   gap: 9px;
 }
 
 .panel-index {
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.18em;
-  color: #3f7597;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 20px;
+  padding: 0 6px;
+  background: var(--ink-black);
+  color: var(--ef-yellow);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
 .panel-head h2 {
   margin: 0;
   font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  color: #d8eefb;
+  font-weight: 700;
+  color: var(--ink-black);
 }
 
 .panel-note {
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.16em;
-  color: #4f728e;
-  padding-top: 3px;
-  text-transform: uppercase;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+}
+
+.panel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-secondary);
+}
+
+.panel-pill i {
+  width: 6px;
+  height: 6px;
+  background: var(--ink-muted);
+}
+
+.panel-pill.live {
+  border-color: var(--ink-black);
+  background: var(--ink-black);
+  color: #ffffff;
+}
+
+.panel-pill.live i {
+  background: var(--ef-yellow);
 }
 
 .panel-footnote {
-  margin: 10px 0 0;
-  font-size: 9px;
-  line-height: 1.6;
-  color: #577793;
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-muted);
 }
 
-/* 时间范围 */
+/* ================================================================ 时间范围硬朗分段条 */
 .range-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 0 2px;
+  flex-wrap: wrap;
+}
+
+.range-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .range-label {
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.18em;
-  color: #4b708e;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
 }
 
 .range-buttons {
-  display: flex;
-  gap: 4px;
+  display: inline-flex;
+  border: 1px solid var(--ink-black);
+  background: var(--bg-surface);
 }
 
 .range-button {
-  border: 1px solid rgba(72, 128, 167, 0.25);
-  background: rgba(7, 25, 45, 0.5);
-  color: #7495b0;
-  font-family: inherit;
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  padding: 4px 9px;
+  position: relative;
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--ink-dark);
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.18s, color 0.18s, background 0.18s;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.range-button:last-child {
+  border-right: none;
 }
 
 .range-button:hover {
-  border-color: rgba(69, 216, 255, 0.45);
-  color: #bde9fa;
+  background: var(--bg-hover);
 }
 
 .range-button.active {
-  border-color: rgba(69, 216, 255, 0.55);
-  background: rgba(69, 216, 255, 0.1);
-  color: #7fe7ff;
-  box-shadow: inset 0 0 14px rgba(69, 216, 255, 0.06);
+  background: var(--ink-black);
+  color: #ffffff;
+}
+
+.range-button.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--ef-yellow);
 }
 
 .range-hint {
-  margin-left: auto;
-  font-size: 9px;
-  color: #4b6d89;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .inline-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border: 1px solid rgba(255, 193, 92, 0.3);
-  background: rgba(62, 43, 10, 0.28);
-  font-size: 10px;
-  color: #e4bc74;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-danger);
+  border-left: 4px solid var(--accent-danger);
+  background: #fff5f6;
+  font-size: 12px;
+  color: var(--accent-danger);
+}
+
+.inline-error > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .text-button {
-  border: 0;
-  background: none;
-  color: #7fe7ff;
-  font-family: inherit;
-  font-size: 10px;
+  border: 1px solid var(--accent-danger);
+  background: transparent;
+  padding: 2px 8px;
+  color: var(--accent-danger);
+  font-size: 11px;
+  font-weight: 700;
   cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
-/* 链路面板 */
-.link-row {
+/* ================================================================ 实时数据链路拓扑 */
+.pipeline {
+  position: relative;
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  padding: 7px 0;
-  border-bottom: 1px dashed rgba(64, 122, 162, 0.17);
+  padding: 14px 8px 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  margin-bottom: 10px;
+}
+
+.pipe-track {
+  position: absolute;
+  top: 21px;
+  left: 14%;
+  right: 14%;
+  height: 2px;
+  background: #cfd4de;
+}
+
+.pipe-node {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+}
+
+.node-core {
+  width: 14px;
+  height: 14px;
+  transform: rotate(45deg);
+  border: 2px solid var(--ink-muted);
+  background: var(--bg-surface);
+  display: grid;
+  place-items: center;
+}
+
+.node-core::after {
+  content: '';
+  width: 4px;
+  height: 4px;
+  background: var(--ink-muted);
+}
+
+.link-panel.is-live .node-core {
+  border-color: var(--ink-black);
+  background: var(--ink-black);
+}
+
+.link-panel.is-live .node-core::after {
+  background: var(--ef-yellow);
+}
+
+.pipe-node strong {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-black);
+}
+
+.pipe-node small {
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.link-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.link-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
 }
 
 .link-tag {
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.12em;
-  text-align: center;
-  padding: 3px 0;
-  border: 1px solid rgba(69, 216, 255, 0.28);
-  color: #64c9e9;
+  padding: 1px 6px;
+  background: var(--ink-black);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .link-tag.down {
-  border-color: rgba(255, 157, 98, 0.3);
-  color: #e6a276;
+  background: var(--ef-yellow);
+  color: var(--ink-black);
 }
 
 .link-row p {
   margin: 0;
-  font-size: 10px;
-  color: #a7c6dd;
+  flex: 1 1 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-dark);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1658,210 +2096,183 @@ onBeforeUnmount(() => {
 
 .link-row em {
   font-style: normal;
-  font-size: 9px;
-  color: #517491;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
   white-space: nowrap;
 }
 
 .link-meta {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 9px;
-  font-family: 'Bahnschrift', monospace;
-  font-size: 9px;
-  color: #5a7d99;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.link-meta strong {
+  font-weight: 700;
+  color: var(--ink-black);
 }
 
 .link-note {
-  margin: 8px 0 0;
-  font-size: 9px;
-  line-height: 1.55;
-  color: #4e6d87;
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
-/* LED */
+/* ================================================================ 三路板载灯光（机械拨片） */
 .led-list {
   display: flex;
   flex-direction: column;
+  gap: 8px;
 }
 
 .led-item {
-  --led: #ff5d73;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas:
-    'identity state switch'
-    'note note note';
-  align-items: center;
-  gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid rgba(60, 119, 159, 0.15);
-}
-
-.led-item:last-child {
-  border-bottom: 0;
+  --led-color: #d62839;
+  padding: 11px 14px;
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid #c5cbd6;
+  background: var(--bg-surface-soft);
+  transition: border-color 0.2s ease, background 0.2s ease;
 }
 
 .led-item.green {
-  --led: #45f0b2;
+  --led-color: #128a56;
 }
 
 .led-item.blue {
-  --led: #4aa8ff;
+  --led-color: #0f76b8;
+}
+
+.led-item.is-on {
+  border-color: var(--border-default);
+  border-left-color: var(--led-color);
+  background: #ffffff;
+}
+
+.led-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .led-identity {
-  grid-area: identity;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  gap: 11px;
 }
 
 .led-lamp {
-  position: relative;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--led) 55%, transparent);
-  background: radial-gradient(circle at 38% 32%, rgba(255, 255, 255, 0.24), transparent 46%), color-mix(in srgb, var(--led) 18%, #061a2d);
-  box-shadow: inset 0 0 8px color-mix(in srgb, var(--led) 20%, transparent);
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid #9aa3b2;
+  background: #e2e5ec;
+  transition: background 0.2s ease, border-color 0.2s ease;
   flex: 0 0 auto;
 }
 
-.led-lamp::after {
-  content: '';
-  position: absolute;
-  inset: 6px;
-  border-radius: 50%;
-  background: var(--led);
-  opacity: 0.18;
-  transition: opacity 0.2s, box-shadow 0.2s;
+.led-item.is-on .led-lamp {
+  background: var(--led-color);
+  border-color: var(--ink-black);
 }
 
-.led-item:has(.led-state.on) .led-lamp::after {
-  opacity: 1;
-  box-shadow: 0 0 12px var(--led), 0 0 24px color-mix(in srgb, var(--led) 55%, transparent);
+.led-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
-.led-identity strong {
-  display: block;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  color: #d4ebf8;
+.led-copy strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-black);
 }
 
-.led-identity div > span {
-  display: block;
-  margin-top: 2px;
-  font-family: monospace;
-  font-size: 8px;
-  color: #4f728e;
+.led-copy span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.led-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .led-state {
-  grid-area: state;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 9px;
-  color: #7797b0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 
 .led-state i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
+  display: none;
 }
 
 .led-state.on {
-  color: var(--led);
+  color: var(--led-color);
 }
 
+/* 终末地硬朗方块机械拨动开关 */
 .switch {
-  grid-area: switch;
-  border: 0;
-  padding: 3px;
+  padding: 0;
+  border: none;
   background: transparent;
   cursor: pointer;
 }
 
 .switch:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
 .switch-track {
   position: relative;
   display: block;
-  width: 46px;
-  height: 23px;
-  border: 1px solid rgba(99, 139, 168, 0.38);
-  background: rgba(10, 30, 49, 0.9);
-  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
-  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+  width: 44px;
+  height: 24px;
+  border: 1.5px solid var(--ink-black);
+  background: #dcdfe6;
+  transition: background 0.2s ease;
 }
 
 .switch-knob {
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 15px;
-  height: 15px;
-  background: #557590;
-  transition: transform 0.2s ease, background 0.2s, box-shadow 0.2s;
+  top: 2px;
+  left: 2px;
+  width: 17px;
+  height: 17px;
+  background: var(--ink-black);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease;
 }
 
 .switch.on .switch-track {
-  border-color: color-mix(in srgb, var(--led) 65%, transparent);
-  background: color-mix(in srgb, var(--led) 15%, rgba(10, 30, 49, 0.9));
-  box-shadow: 0 0 12px color-mix(in srgb, var(--led) 22%, transparent);
+  background: var(--ink-black);
 }
 
 .switch.on .switch-knob {
-  transform: translateX(23px);
-  background: var(--led);
-  box-shadow: 0 0 8px var(--led);
+  transform: translateX(20px);
+  background: var(--ef-yellow);
 }
 
-.switch:focus-visible .switch-track {
-  outline: 2px solid #7fe7ff;
-  outline-offset: 2px;
+/* ================================================================ 蜂鸣器告警 */
+.buzzer-panel.is-ringing {
+  border-color: var(--accent-danger);
 }
 
-.action-note {
-  grid-area: note;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 9px;
-  line-height: 1.5;
-  color: #6e91ac;
-}
-
-.action-note.tone-success {
-  color: #6fd8b2;
-}
-
-.action-note.tone-error {
-  color: #ff8899;
-}
-
-.action-note.tone-waiting,
-.action-note.tone-pending {
-  color: #ffce7a;
-}
-
-/* 蜂鸣器 */
 .mode-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 
 .mode-button {
@@ -1869,199 +2280,294 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
-  padding: 9px 9px 8px;
-  border: 1px solid rgba(73, 126, 163, 0.25);
-  background: rgba(6, 22, 40, 0.55);
-  color: #88a6bd;
+  gap: 2px;
+  padding: 11px 11px 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  color: var(--ink-dark);
   text-align: left;
-  font-family: inherit;
   cursor: pointer;
-  transition: border-color 0.18s, background 0.18s, color 0.18s;
-  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .mode-button:hover:not(:disabled) {
-  border-color: rgba(69, 216, 255, 0.42);
-  color: #c6e8f7;
-}
-
-.mode-button.active {
-  border-color: rgba(69, 216, 255, 0.62);
-  background: linear-gradient(150deg, rgba(69, 216, 255, 0.14), rgba(7, 25, 44, 0.7));
-  color: #7fe7ff;
+  border-color: var(--ink-black);
+  background: #ffffff;
 }
 
 .mode-button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.45;
+}
+
+.mode-button.active {
+  border-color: var(--ink-black);
+  background: var(--ink-black);
+  color: #ffffff;
+}
+
+.mode-button.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--ef-yellow);
 }
 
 .mode-index {
-  font-family: monospace;
-  font-size: 8px;
-  letter-spacing: 0.1em;
-  color: #4f748f;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.mode-button.active .mode-index {
+  color: var(--ef-yellow);
 }
 
 .mode-button strong {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: inherit;
 }
 
 .mode-button small {
-  font-size: 8px;
-  color: #587a94;
-  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .mode-button.active small {
-  color: #6ba6bf;
+  color: #a4acb9;
 }
 
 .buzzer-live {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px dashed rgba(64, 122, 162, 0.18);
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
 }
 
-.buzzer-live > div {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+.buzzer-live.ringing {
+  border-color: var(--accent-danger);
+  background: #fff2f3;
 }
+
+.buzzer-live-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.soundwave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+}
+
+.soundwave span {
+  width: 3px;
+  height: 5px;
+  background: #c0c6d1;
+}
+
+.soundwave.active span {
+  background: var(--accent-danger);
+  animation: wave-bar 0.8s ease-in-out infinite;
+}
+
+.soundwave.active span:nth-child(1) { animation-delay: 0s; }
+.soundwave.active span:nth-child(2) { animation-delay: 0.14s; }
+.soundwave.active span:nth-child(3) { animation-delay: 0.28s; }
+.soundwave.active span:nth-child(4) { animation-delay: 0.1s; }
+.soundwave.active span:nth-child(5) { animation-delay: 0.22s; }
 
 .live-label {
-  font-size: 9px;
-  color: #5c7e99;
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
 }
 
 .buzzer-live strong {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  color: #9ab8cc;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-black);
 }
 
 .buzzer-live strong.ringing {
-  color: #ff9d62;
-  text-shadow: 0 0 12px rgba(255, 157, 98, 0.4);
+  color: var(--accent-danger);
 }
 
 .buzzer-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px;
-  border: 1px solid rgba(87, 132, 163, 0.3);
-  font-size: 8px;
-  color: #6f90a9;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-dark);
 }
 
 .buzzer-pill i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
+  width: 6px;
+  height: 6px;
+  background: var(--ink-muted);
 }
 
 .buzzer-pill.active {
-  border-color: rgba(255, 157, 98, 0.4);
-  color: #ffb37f;
+  border-color: var(--accent-danger);
+  background: var(--accent-danger);
+  color: #ffffff;
 }
 
-/* 阈值 */
+.buzzer-pill.active i {
+  background: var(--ef-yellow);
+}
+
+/* ================================================================ 报警阈值 */
 .threshold-form {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 12px;
 }
 
 .threshold-group {
   margin: 0;
-  padding: 9px 10px 8px;
-  border: 1px solid rgba(61, 115, 153, 0.2);
-  background: rgba(5, 20, 37, 0.38);
-  min-width: 0;
-}
-
-.threshold-group:disabled {
-  opacity: 0.72;
+  padding: 12px 13px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
 }
 
 .threshold-group-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 7px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--ink-black);
 }
 
-.threshold-group-head span {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: #9bbcd3;
+.group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+}
+
+.dot-temp,
+.dot-humid {
+  width: 7px;
+  height: 7px;
+}
+
+.dot-temp {
+  background: var(--accent-temp);
+}
+
+.dot-humid {
+  background: var(--accent-humid);
 }
 
 .threshold-group-head em {
   font-style: normal;
-  font-size: 8px;
-  color: #4f718c;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+/* 工程斜纹区间条 */
+.mini-range-bar {
+  position: relative;
+  height: 5px;
+  background: #dfe3eb;
+  border: 1px solid #cdd2dc;
+  margin-bottom: 11px;
+}
+
+.mini-range-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transition: left 0.25s ease, width 0.25s ease;
+}
+
+.mini-range-bar.temp .mini-range-band {
+  background: rgba(var(--accent-temp-rgb), 0.55);
+}
+
+.mini-range-bar.humid .mini-range-band {
+  background: rgba(var(--accent-humid-rgb), 0.55);
+}
+
+.mini-range-pin {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 11px;
+  background: var(--ink-black);
+  transform: translate(-50%, -50%);
 }
 
 .threshold-inputs {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
-  gap: 6px;
+  gap: 8px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
 }
 
 .field > span:first-child {
-  font-size: 8px;
-  color: #5d7f9a;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
 .input-wrap {
   display: flex;
   align-items: center;
-  border: 1px solid rgba(67, 120, 157, 0.32);
-  background: rgba(3, 14, 27, 0.72);
-  transition: border-color 0.18s, box-shadow 0.18s;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  background: #ffffff;
+  transition: border-color 0.16s ease;
 }
 
 .input-wrap:focus-within {
-  border-color: rgba(69, 216, 255, 0.62);
-  box-shadow: 0 0 0 1px rgba(69, 216, 255, 0.1);
+  border-color: var(--ink-black);
+  box-shadow: inset 0 -2px 0 var(--ef-yellow);
 }
 
 .input-wrap.invalid {
-  border-color: rgba(255, 93, 115, 0.65);
+  border-color: var(--accent-danger);
+  background: #fff5f6;
 }
 
 .input-wrap input {
   width: 100%;
   min-width: 0;
-  padding: 6px 4px 6px 8px;
-  border: 0;
-  background: transparent;
-  color: #e7f8ff;
-  font-family: 'Bahnschrift', monospace;
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
+  border: none;
   outline: none;
+  background: transparent;
+  color: var(--ink-black);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .input-wrap input::-webkit-outer-spin-button,
@@ -2070,208 +2576,226 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.input-wrap input[type='number'] {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-
 .input-wrap em {
-  flex: 0 0 auto;
-  padding-right: 7px;
   font-style: normal;
-  font-size: 8px;
-  color: #5e819d;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  margin-left: 6px;
 }
 
 .range-dash {
-  padding-bottom: 11px;
-  text-align: center;
-  color: #3f6682;
-  font-size: 10px;
+  padding-bottom: 8px;
+  font-weight: 700;
+  color: var(--ink-muted);
 }
 
 .field-error {
   margin: 6px 0 0;
-  font-size: 9px;
-  color: #ff8fa0;
-}
-
-.threshold-feedback {
-  padding: 2px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-danger);
 }
 
 .threshold-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 7px;
-  padding-top: 2px;
+  gap: 8px;
 }
 
-/* 按钮 */
-.btn-primary,
-.btn-ghost {
+.btn-ghost,
+.btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  border: 1px solid transparent;
-  font-family: inherit;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  padding: 8px 14px;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background 0.18s, border-color 0.18s, color 0.18s, box-shadow 0.18s;
-  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
-}
-
-.btn-primary {
-  border-color: rgba(69, 216, 255, 0.55);
-  background: linear-gradient(135deg, rgba(35, 151, 206, 0.3), rgba(26, 85, 137, 0.36));
-  color: #c8f5ff;
-  box-shadow: inset 0 0 18px rgba(69, 216, 255, 0.08);
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, rgba(45, 181, 239, 0.4), rgba(29, 104, 165, 0.44));
-  box-shadow: 0 0 18px rgba(69, 216, 255, 0.13);
-}
-
-.btn-primary:disabled,
-.btn-ghost:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .btn-ghost {
-  border-color: rgba(87, 132, 163, 0.32);
-  background: rgba(6, 22, 40, 0.5);
-  color: #8aa9c0;
-}
-
-.btn-ghost:hover:not(:disabled) {
-  border-color: rgba(69, 216, 255, 0.42);
-  color: #c2e9f8;
+  border: 1px solid var(--ink-black);
+  background: #ffffff;
+  color: var(--ink-black);
 }
 
 .btn-ghost.small {
-  padding: 6px 10px;
-  font-size: 9px;
-  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--bg-inset);
+}
+
+.btn-primary {
+  position: relative;
+  border: 1px solid var(--ink-black);
+  border-left: 4px solid var(--ef-yellow);
+  background: var(--ink-black);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--ef-yellow);
+  border-left-color: var(--ink-black);
+  color: var(--ink-black);
+}
+
+.btn-ghost:disabled {
+  cursor: not-allowed;
+  opacity: 0.36;
+}
+
+.btn-primary:disabled {
+  cursor: not-allowed;
+  background: #e2e5ec;
+  border-color: #cfd4de;
+  border-left-color: #b4bac6;
+  color: var(--ink-muted);
+}
+
+/* 反馈提示 */
+.action-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--ink-black);
+  background: var(--bg-surface-soft);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-dark);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.action-note.tone-sending,
+.action-note.tone-waiting,
+.action-note.tone-pending {
+  border-left-color: var(--accent-humid);
+  color: var(--accent-humid);
+}
+
+.action-note.tone-success {
+  border-left-color: var(--accent-ok);
+  background: rgba(18, 138, 86, 0.07);
+  color: var(--accent-ok);
+}
+
+.action-note.tone-error {
+  border-left-color: var(--accent-danger);
+  background: #fff4f5;
+  color: var(--accent-danger);
 }
 
 .mini-spinner {
-  width: 9px;
-  height: 9px;
-  border: 1px solid rgba(255, 193, 92, 0.3);
-  border-top-color: #ffc15c;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
+  border: 2px solid #cfd4de;
+  border-top-color: currentColor;
   animation: spin 0.8s linear infinite;
   flex: 0 0 auto;
 }
 
 .mini-spinner.dark {
-  border-color: rgba(4, 24, 42, 0.35);
-  border-top-color: #062238;
+  border-color: rgba(255, 255, 255, 0.25);
+  border-top-color: var(--ef-yellow);
 }
 
-/* 底部 */
+/* ================================================================ 页脚与黑黄 HUD 轻提示 */
 .app-footer {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 18px;
-  padding-top: 11px;
-  border-top: 1px solid rgba(63, 168, 226, 0.12);
-  font-family: 'Bahnschrift', monospace;
-  font-size: 8px;
-  letter-spacing: 0.08em;
-  color: #41617c;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 2px solid var(--ink-black);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
 .footer-code {
-  color: #355971;
+  color: var(--ink-black);
 }
 
-/* Toast */
 .toast-stack {
   position: fixed;
-  top: 20px;
-  right: 22px;
-  z-index: 100;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 28px));
   pointer-events: none;
-  max-width: min(360px, calc(100vw - 32px));
 }
 
 .toast {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 9px 12px;
-  border: 1px solid rgba(69, 216, 255, 0.32);
-  background: rgba(4, 20, 37, 0.96);
-  color: #c5e6f6;
-  font-size: 10px;
-  line-height: 1.45;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  padding: 10px 14px;
+  background: var(--ink-black);
+  border-left: 4px solid var(--ef-yellow);
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  font-weight: 500;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .toast-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #45d8ff;
+  width: 6px;
+  height: 6px;
+  background: var(--ef-yellow);
   flex: 0 0 auto;
 }
 
-.toast-error {
-  border-color: rgba(255, 93, 115, 0.4);
-  color: #ffc0c9;
-}
-
-.toast-error .toast-dot {
-  background: #ff5d73;
-}
-
 .toast-success {
-  border-color: rgba(69, 240, 178, 0.38);
-  color: #a8efd5;
+  border-left-color: #2fd18c;
 }
 
 .toast-success .toast-dot {
-  background: #45f0b2;
+  background: #2fd18c;
 }
 
 .toast-warning {
-  border-color: rgba(255, 193, 92, 0.38);
-  color: #ffd99a;
+  border-left-color: var(--ef-yellow);
 }
 
-.toast-warning .toast-dot {
-  background: #ffc15c;
+.toast-error {
+  border-left-color: var(--accent-danger);
+}
+
+.toast-error .toast-dot {
+  background: var(--accent-danger);
 }
 
 .toast-enter-active,
 .toast-leave-active {
-  transition: opacity 0.2s, transform 0.2s;
+  transition: all 0.2s ease;
 }
 
 .toast-enter-from,
 .toast-leave-to {
   opacity: 0;
-  transform: translateX(12px);
-}
-
-@keyframes blink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
+  transform: translateY(8px);
 }
 
 @keyframes spin {
@@ -2280,145 +2804,105 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 响应式 */
-@media (max-width: 1180px) {
+@keyframes wave-bar {
+  0%,
+  100% {
+    height: 5px;
+  }
+  50% {
+    height: 16px;
+  }
+}
+
+/* ================================================================ 响应式 */
+@media (max-width: 1140px) {
   .topbar {
-    grid-template-columns: minmax(300px, 1fr) auto;
-    gap: 14px;
+    grid-template-columns: 1fr auto;
   }
 
-  .identity {
-    display: none;
+  .top-status {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
   }
 
   .layout {
-    grid-template-columns: 1fr;
+    flex-direction: column;
   }
 
   .right-column {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
+    flex: none;
+    width: 100%;
   }
 
-  .link-panel {
-    grid-column: 1 / -1;
-  }
-
-  .threshold-panel {
-    grid-column: 1 / -1;
+  .chart-panel {
+    flex: none;
+    min-height: 290px;
   }
 }
 
 @media (max-width: 760px) {
   .app-shell {
-    padding: 12px 12px 18px;
+    padding: 12px 12px 20px;
   }
 
   .topbar {
     grid-template-columns: 1fr;
-    padding: 8px 4px 12px;
-    gap: 10px;
-  }
-
-  .brand-mark {
-    width: 46px;
-    height: 46px;
-  }
-
-  .brand h1 {
-    font-size: 20px;
-    letter-spacing: 0.11em;
-    white-space: normal;
-  }
-
-  .brand-sub {
-    display: none;
-  }
-
-  .top-status {
-    justify-content: flex-start;
-    gap: 6px;
-  }
-
-  .time-chip {
-    padding-left: 6px;
-  }
-
-  .mock-banner {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .mock-banner p {
-    flex-basis: 100%;
-    order: 3;
-  }
-
-  .mock-code {
-    margin-left: auto;
-  }
-
-  .layout {
     gap: 12px;
-    margin-top: 12px;
+    padding: 12px 14px;
+  }
+
+  .identity {
+    justify-self: start;
+  }
+
+  .identity-copy {
+    text-align: left;
   }
 
   .metrics-grid {
-    grid-template-columns: 1fr;
+    flex-direction: column;
   }
 
-  .right-column {
-    display: flex;
+  .mock-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
   }
 
-  .range-row {
-    flex-wrap: wrap;
-  }
-
-  .range-hint {
+  .mock-code {
     display: none;
   }
 
-  .chart-panel {
-    padding: 13px 11px 3px;
-  }
-
   .panel {
-    padding-left: 13px;
-    padding-right: 13px;
+    padding: 14px 14px;
   }
 
-  .threshold-inputs {
-    grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr);
+  .mode-grid {
+    gap: 6px;
   }
 
-  .error-banner {
-    align-items: flex-start;
-    flex-wrap: wrap;
+  .mode-button {
+    padding: 9px 8px;
   }
 
-  .error-banner .btn-ghost {
-    margin-left: 38px;
-  }
-
-  .app-footer {
-    flex-direction: column;
-    gap: 5px;
+  .threshold-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
   }
 
   .toast-stack {
-    top: 12px;
     right: 12px;
+    left: 12px;
+    bottom: 12px;
+    max-width: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-chip.is-bad i,
-  .mock-flag i,
-  .mini-spinner {
-    animation: none;
+  .soundwave.active span,
+  .mini-spinner,
+  .refresh-btn.spinning svg {
+    animation: none !important;
   }
 }
 </style>
