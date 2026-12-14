@@ -280,7 +280,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.close()
 
     app = FastAPI(
-        title="云岚环境监控中枢 API",
+        title="泰拉环境监控中枢 API",
         version=APP_VERSION,
         description="STM32F407 / OneNET 物模型温湿度监控与设备控制",
         lifespan=lifespan,

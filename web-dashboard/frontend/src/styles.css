@@ -1,42 +1,46 @@
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
-  /* 明日方舟：终末地工业机能配色体系（冷灰白工程纸 + 纯黑重结构块 + 工业荧光黄） */
-  --bg-canvas: #e6e8ec;
-  --bg-surface: #ffffff;
-  --bg-surface-soft: #f5f6f8;
-  --bg-inset: #eef0f4;
-  --bg-hover: #f0f2f5;
+  /* 明日方舟 · 求索泰拉 × 莱茵生命 × 孤星 低饱和黑底体系（90% 黑白灰 + 极少克制点缀） */
+  --bg-canvas: #0b0c0e;
+  --bg-surface: #111316;
+  --bg-surface-soft: #15181c;
+  --bg-inset: #0d0f12;
+  --bg-hover: #1b1f24;
 
-  --ink-black: #111317;
-  --ink-dark: #252932;
-  --ink-secondary: #525968;
-  --ink-muted: #5f6776;
+  /* 暖骨白与中性冷灰文字层级 */
+  --ink-black: #ecebe6;
+  --ink-dark: #d1d3cf;
+  --ink-secondary: #989fa1;
+  --ink-muted: #6f777a;
+  --ink-on-accent: #10120e;
 
-  /* 标志性终末地工业安全黄 */
-  --ef-yellow: #f4e600;
-  --ef-yellow-hover: #fff014;
-  --ef-yellow-soft: rgba(244, 230, 0, 0.22);
+  /* 单一克制主强调色：求索泰拉低饱和酸榄绿（<5% 面积使用） */
+  --terra-lime: #bdd13b;
+  --terra-lime-soft: rgba(189, 209, 59, 0.14);
+  --terra-lime-line: rgba(189, 209, 59, 0.45);
 
-  /* 高辨识工程遥测色（浅底高对比、符合 WCAG AA 4.5:1+） */
-  --accent-temp: #dc582a;
-  --accent-temp-rgb: 220, 88, 42;
-  --accent-humid: #0f76b8;
-  --accent-humid-rgb: 15, 118, 184;
-  --accent-ok: #0f7a4c;
-  --accent-warn: #7a5200;
-  --accent-danger: #c82333;
+  /* 孤星陶土橙 + 生路海青灰：低饱和、耐看、高辨识 */
+  --accent-temp: #c9835b;
+  --accent-temp-rgb: 201, 131, 91;
+  --accent-humid: #6ea8a1;
+  --accent-humid-rgb: 110, 168, 161;
 
-  --border-subtle: #d6dae2;
-  --border-default: #bfc5d0;
-  --border-ink: #111317;
+  --accent-ok: #7ba88f;
+  --accent-warn: #c4a868;
+  --accent-danger: #c76363;
 
-  --shadow-card: 0 2px 0 rgba(17, 19, 23, 0.06), 0 8px 24px rgba(17, 19, 23, 0.04);
-  --shadow-float: 0 12px 32px rgba(17, 19, 23, 0.16);
+  --state-ok: rgba(123, 168, 143, 0.11);
+  --state-warn: rgba(196, 168, 104, 0.12);
+  --state-danger: rgba(199, 99, 99, 0.13);
 
-  --radius-none: 0px;
-  --radius-xs: 2px;
+  --border-subtle: #22262b;
+  --border-default: #3d444a;
+  --border-frame: #2a2f36;
+  --frame-corner: 10px;
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 50%);
 
+  --font-serif: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
   --font-sans: 'Inter', 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
     system-ui, -apple-system, sans-serif;
   --font-display: 'Bahnschrift', 'DIN Alternate', 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif;
@@ -65,15 +69,19 @@ body {
   min-height: 100vh;
   font-family: var(--font-sans);
   color: var(--ink-black);
-  /* 冷灰白工业蓝图细网格底纹 */
+  /* 极低调档案黑底 + 微弱右上角酸榄薄雾 + 极细工程坐标线 */
   background-color: var(--bg-canvas);
   background-image:
-    linear-gradient(0deg, rgba(17, 19, 23, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(17, 19, 23, 0.045) 1px, transparent 1px),
-    linear-gradient(180deg, #eceef2 0%, #e5e7ec 55%, #dfe2e8 100%);
+    linear-gradient(0deg, rgba(236, 235, 230, 0.024) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(236, 235, 230, 0.024) 1px, transparent 1px),
+    radial-gradient(ellipse 52% 38% at 88% -6%, rgba(189, 209, 59, 0.055), transparent 64%),
+    radial-gradient(ellipse 46% 36% at 10% 102%, rgba(110, 168, 161, 0.045), transparent 66%),
+    linear-gradient(180deg, #0e1013 0%, #0b0c0e 52%, #090a0c 100%);
   background-size:
-    40px 40px,
-    40px 40px,
+    56px 56px,
+    56px 56px,
+    100% 100%,
+    100% 100%,
     100% 100%;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
@@ -84,6 +92,68 @@ body {
 #app {
   position: relative;
   min-height: 100vh;
+}
+
+/* 求索泰拉 / 莱茵生命极简细线框：极小实心方锚点 + 克制微切角，无亮色大边框 */
+.panel-frame {
+  position: relative;
+  min-width: 0;
+  background: rgba(17, 19, 22, 0.92);
+  border: 1px solid var(--border-frame);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--frame-corner)),
+    calc(100% - var(--frame-corner)) 100%,
+    0 100%
+  );
+  transition: border-color 0.2s ease;
+}
+
+.panel-frame:hover {
+  border-color: var(--border-default);
+}
+
+/* 左上微小 4px 实心骨白方锚点（取自求索泰拉 UI） */
+.panel-frame::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  background: var(--ink-black);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.panel-frame::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--frame-corner);
+  height: var(--frame-corner);
+  background: linear-gradient(135deg, transparent 45%, var(--border-frame) 47% 54%, transparent 56%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 档案编号标签：哑光深灰底 + 骨白字，克制利落 */
+.frame-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 2px 8px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-frame);
+  color: var(--ink-black);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
 }
 
 button,
@@ -100,18 +170,18 @@ button {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--ink-black);
+  outline: 1.5px solid var(--terra-lime);
   outline-offset: 2px;
 }
 
 ::selection {
-  background: var(--ef-yellow);
-  color: var(--ink-black);
+  background: var(--terra-lime);
+  color: var(--ink-on-accent);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #b4bac6 transparent;
+  scrollbar-color: var(--border-default) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -124,11 +194,11 @@ input:focus-visible {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #b8bec9;
+  background: var(--border-frame);
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #8e96a6;
+  background: var(--border-default);
 }
 
 @media (prefers-reduced-motion: reduce) {

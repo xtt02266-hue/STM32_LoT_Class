@@ -6,7 +6,7 @@ let rafId = 0
 let resizeHandler = null
 let visibilityHandler = null
 
-/* 终末地浅色战术几何底纹：缓慢漂移的精密十字准星、菱形锚点与工程坐标刻度（克制低对比，不抢数据） */
+/* 求索泰拉 × 莱茵生命极简底纹：角落渐隐三角点阵 + 细校准十字 + 极轻旋转线框菱形（纯黑白灰与极微酸榄点缀） */
 onMounted(() => {
   const canvas = canvasRef.value
   if (!canvas) return
@@ -20,20 +20,82 @@ onMounted(() => {
   let width = 0
   let height = 0
   let dpr = 1
-  let markers = []
+  let drifters = []
 
   function seed() {
-    const count = Math.max(18, Math.min(42, Math.round((width * height) / 42000)))
-    markers = Array.from({ length: count }, (_, i) => ({
+    drifters = Array.from({ length: 14 }, (_, i) => ({
       x: Math.random() * width,
       y: Math.random() * height,
-      vx: (Math.random() - 0.5) * 0.14,
-      vy: -(0.06 + Math.random() * 0.16),
-      kind: i % 5 === 0 ? 'diamond' : i % 3 === 0 ? 'square' : 'cross',
-      size: i % 5 === 0 ? 5.5 : 4.2,
-      accent: i % 7 === 0,
+      vx: (Math.random() - 0.5) * 0.1,
+      vy: -(0.04 + Math.random() * 0.1),
+      size: i % 4 === 0 ? 5.5 : 3.2,
+      isLime: i % 6 === 0,
       phase: Math.random() * Math.PI * 2,
     }))
+  }
+
+  function drawTriangularDots(originX, originY, dirX, dirY, cols, step) {
+    for (let r = 0; r < cols; r++) {
+      for (let c = 0; c < cols - r; c++) {
+        const fade = 1 - (r + c) / cols
+        if (fade <= 0.08) continue
+        const x = originX + dirX * c * step
+        const y = originY + dirY * r * step
+        ctx.fillStyle = `rgba(236, 235, 230, ${(fade * 0.12).toFixed(3)})`
+        ctx.beginPath()
+        ctx.arc(x, y, 1.4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+
+  function drawFrame(tick) {
+    ctx.clearRect(0, 0, width, height)
+
+    // 1. 求索泰拉标志性双角渐隐三角点阵
+    const dotCols = width < 760 ? 5 : 8
+    drawTriangularDots(22, 22, 1, 1, dotCols, 18)
+    drawTriangularDots(width - 22, height - 22, -1, -1, dotCols, 18)
+
+    // 2. 极轻静态坐标校准十字
+    ctx.strokeStyle = 'rgba(236, 235, 230, 0.055)'
+    ctx.lineWidth = 1
+    for (let x = 112; x < width; x += 280) {
+      for (let y = 112; y < height; y += 280) {
+        ctx.beginPath()
+        ctx.moveTo(x - 4, y)
+        ctx.lineTo(x + 4, y)
+        ctx.moveTo(x, y - 4)
+        ctx.lineTo(x, y + 4)
+        ctx.stroke()
+      }
+    }
+
+    // 3. 极克制缓慢漂移线框方点与菱形
+    for (const d of drifters) {
+      if (!reduceMotion) {
+        d.x += d.vx
+        d.y += d.vy
+        if (d.y < -16) {
+          d.y = height + 16
+          d.x = Math.random() * width
+        }
+        if (d.x < -16) d.x = width + 16
+        if (d.x > width + 16) d.x = -16
+      }
+      const pulse = 0.45 + 0.55 * Math.sin(tick * 0.0008 + d.phase)
+      ctx.strokeStyle = d.isLime
+        ? `rgba(189, 209, 59, ${(0.22 * pulse).toFixed(3)})`
+        : `rgba(236, 235, 230, ${(0.1 * pulse).toFixed(3)})`
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(d.x, d.y - d.size)
+      ctx.lineTo(d.x + d.size, d.y)
+      ctx.lineTo(d.x, d.y + d.size)
+      ctx.lineTo(d.x - d.size, d.y)
+      ctx.closePath()
+      ctx.stroke()
+    }
   }
 
   function resize() {
@@ -45,70 +107,8 @@ onMounted(() => {
     canvas.style.width = `${width}px`
     canvas.style.height = `${height}px`
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    if (!markers.length) seed()
+    if (!drifters.length) seed()
     if (reduceMotion) drawFrame(0)
-  }
-
-  function drawFrame(tick) {
-    ctx.clearRect(0, 0, width, height)
-
-    // 1. 静态建筑角落坐标十字（每 200px 一个微弱校准十字）
-    ctx.strokeStyle = 'rgba(17, 19, 23, 0.09)'
-    ctx.lineWidth = 1
-    for (let x = 80; x < width; x += 200) {
-      for (let y = 80; y < height; y += 200) {
-        ctx.beginPath()
-        ctx.moveTo(x - 4, y)
-        ctx.lineTo(x + 4, y)
-        ctx.moveTo(x, y - 4)
-        ctx.lineTo(x, y + 4)
-        ctx.stroke()
-      }
-    }
-
-    // 2. 极轻漂浮战术几何微标
-    for (const m of markers) {
-      if (!reduceMotion) {
-        m.x += m.vx
-        m.y += m.vy
-        if (m.y < -16) {
-          m.y = height + 16
-          m.x = Math.random() * width
-        }
-        if (m.x < -16) m.x = width + 16
-        if (m.x > width + 16) m.x = -16
-      }
-
-      const pulse = 0.55 + 0.45 * Math.sin(tick * 0.001 + m.phase)
-      if (m.accent) {
-        ctx.fillStyle = `rgba(210, 188, 0, ${(0.24 * pulse).toFixed(3)})`
-        ctx.strokeStyle = `rgba(17, 19, 23, ${(0.14 * pulse).toFixed(3)})`
-      } else {
-        ctx.fillStyle = `rgba(17, 19, 23, ${(0.11 * pulse).toFixed(3)})`
-        ctx.strokeStyle = `rgba(17, 19, 23, ${(0.12 * pulse).toFixed(3)})`
-      }
-      ctx.lineWidth = 1
-
-      if (m.kind === 'cross') {
-        ctx.beginPath()
-        ctx.moveTo(m.x - m.size, m.y)
-        ctx.lineTo(m.x + m.size, m.y)
-        ctx.moveTo(m.x, m.y - m.size)
-        ctx.lineTo(m.x, m.y + m.size)
-        ctx.stroke()
-      } else if (m.kind === 'diamond') {
-        ctx.beginPath()
-        ctx.moveTo(m.x, m.y - m.size)
-        ctx.lineTo(m.x + m.size, m.y)
-        ctx.lineTo(m.x, m.y + m.size)
-        ctx.lineTo(m.x - m.size, m.y)
-        ctx.closePath()
-        if (m.accent) ctx.fill()
-        ctx.stroke()
-      } else {
-        ctx.strokeRect(m.x - m.size * 0.7, m.y - m.size * 0.7, m.size * 1.4, m.size * 1.4)
-      }
-    }
   }
 
   function loop(tick) {
@@ -117,9 +117,7 @@ onMounted(() => {
   }
 
   resize()
-  if (reduceMotion) {
-    drawFrame(0)
-  } else {
+  if (!reduceMotion) {
     rafId = window.requestAnimationFrame(loop)
   }
 
@@ -144,11 +142,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <canvas ref="canvasRef" class="tactical-canvas" aria-hidden="true"></canvas>
+  <canvas ref="canvasRef" class="terra-canvas" aria-hidden="true"></canvas>
 </template>
 
 <style scoped>
-.tactical-canvas {
+.terra-canvas {
   position: fixed;
   inset: 0;
   z-index: 0;

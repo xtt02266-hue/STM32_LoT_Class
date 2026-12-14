@@ -1,4 +1,4 @@
-# 交接文档：云岚环境监控中枢
+# 交接文档：泰拉环境监控中枢
 
 更新日期：2026-12-01  
 项目目录：`D:\Users\lenovo\Desktop\STM32-OneNET\web-dashboard`

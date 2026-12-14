@@ -6,7 +6,7 @@ const props = defineProps({
   title: { type: String, required: true },
   subtitle: { type: String, default: '' },
   unit: { type: String, default: '' },
-  color: { type: String, default: '#0f76b8' },
+  color: { type: String, default: '#63cdbd' },
   rawColor: { type: String, default: '' },
   data: { type: Array, default: () => [] },
   thresholds: { type: Array, default: () => [] },
@@ -275,20 +275,22 @@ function buildOption() {
       yAxis: entry.num,
       name: combinedLabel,
       lineStyle: {
-        color: entry.hasUpper ? '#c82333' : '#0f76b8',
+        color: entry.hasUpper ? '#c76363' : '#6ea8a1',
         type: [4, 4],
-        width: 1.2,
-        opacity: 0.72,
+        width: 1.1,
+        opacity: 0.65,
       },
       label: {
         show: true,
         position: 'insideEndTop',
         formatter: `${combinedLabel} ${entry.num.toFixed(1)}${props.unit}`,
-        color: '#ffffff',
+        color: entry.hasUpper ? '#d9a0a0' : '#a4cbc6',
         fontSize: 10,
         fontWeight: 600,
         fontFamily: 'JetBrains Mono, Consolas, monospace',
-        backgroundColor: '#111317',
+        backgroundColor: '#111316',
+        borderColor: entry.hasUpper ? 'rgba(199, 99, 99, 0.42)' : 'rgba(110, 168, 161, 0.4)',
+        borderWidth: 1,
         borderRadius: 0,
         padding: [3, 6],
       },
@@ -300,13 +302,13 @@ function buildOption() {
     for (const entry of visibleThresholds) {
       if (entry.label === '上限' && entry.num < max) {
         markAreaData.push([
-          { yAxis: entry.num, itemStyle: { color: 'rgba(214, 40, 57, 0.065)' } },
+          { yAxis: entry.num, itemStyle: { color: 'rgba(199, 99, 99, 0.06)' } },
           { yAxis: max },
         ])
       }
       if (entry.label === '下限' && entry.num > min) {
         markAreaData.push([
-          { yAxis: min, itemStyle: { color: 'rgba(15, 118, 184, 0.055)' } },
+          { yAxis: min, itemStyle: { color: 'rgba(110, 168, 161, 0.055)' } },
           { yAxis: entry.num },
         ])
       }
@@ -328,16 +330,16 @@ function buildOption() {
     grid: { left: 48, right: 16, top: 28, bottom: 26 },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#111317',
-      borderColor: '#111317',
-      borderWidth: 0,
+      backgroundColor: '#0e1013',
+      borderColor: '#2a2f36',
+      borderWidth: 1,
       borderRadius: 0,
       padding: [9, 12],
-      extraCssText: 'border-left: 3px solid #f4e600; box-shadow: 0 10px 24px rgba(17,19,23,0.22);',
-      textStyle: { color: '#ffffff', fontSize: 12 },
+      extraCssText: 'border-left: 3px solid #bdd13b; box-shadow: 0 10px 26px rgba(0,0,0,0.45);',
+      textStyle: { color: '#ecebe6', fontSize: 12 },
       axisPointer: {
         type: 'line',
-        lineStyle: { color: '#111317', width: 1, type: 'dashed', opacity: 0.4 },
+        lineStyle: { color: 'rgba(236, 235, 230, 0.32)', width: 1, type: 'dashed' },
       },
       formatter(params) {
         const list = Array.isArray(params) ? params : [params]
@@ -348,19 +350,19 @@ function buildOption() {
         const rows = []
         if (filtered && Array.isArray(filtered.value) && filtered.value[1] !== null && Number.isFinite(Number(filtered.value[1]))) {
           rows.push(`<div style="margin-top:5px;display:flex;align-items:baseline;justify-content:space-between;gap:14px">
-            <span style="display:inline-flex;align-items:center;gap:6px;color:#b8bec9;font-size:11px">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:#989fa1;font-size:11px">
               <span style="width:10px;height:2px;background:${props.color};display:inline-block"></span>滤波
             </span>
             <span style="font-family:Bahnschrift,Segoe UI,sans-serif">
-              <strong style="font-size:17px;font-weight:700;color:#f4e600">${Number(filtered.value[1]).toFixed(1)}</strong>
-              <span style="color:#b8bec9;font-size:11px;margin-left:3px">${props.unit}</span>
+              <strong style="font-size:17px;font-weight:700;color:#ecebe6">${Number(filtered.value[1]).toFixed(1)}</strong>
+              <span style="color:#989fa1;font-size:11px;margin-left:3px">${props.unit}</span>
             </span>
           </div>`)
         }
         if (raw && Array.isArray(raw.value) && raw.value[1] !== null && Number.isFinite(Number(raw.value[1]))) {
           rows.push(`<div style="margin-top:3px;display:flex;align-items:baseline;justify-content:space-between;gap:14px">
-            <span style="display:inline-flex;align-items:center;gap:6px;color:#848c9c;font-size:11px">
-              <span style="width:10px;height:1px;background:#848c9c;display:inline-block"></span>原始
+            <span style="display:inline-flex;align-items:center;gap:6px;color:#aab4b4;font-size:11px">
+              <span style="width:10px;height:1px;background:#aab4b4;display:inline-block"></span>原始
             </span>
             <span style="font-family:JetBrains Mono,Consolas,monospace;font-size:12px;color:#d6dae2">
               ${Number(raw.value[1]).toFixed(1)} ${props.unit}
@@ -368,16 +370,16 @@ function buildOption() {
           </div>`)
         }
         if (!rows.length) return ''
-        return `<div style="color:#848c9c;font-size:10px;font-family:JetBrains Mono,Consolas,monospace;letter-spacing:.04em">${formatTooltipTime(anchor.value[0])}</div>${rows.join('')}`
+        return `<div style="color:#aab4b4;font-size:10px;font-family:JetBrains Mono,Consolas,monospace;letter-spacing:.04em">${formatTooltipTime(anchor.value[0])}</div>${rows.join('')}`
       },
     },
     xAxis: {
       type: 'time',
       boundaryGap: false,
-      axisLine: { lineStyle: { color: '#bfc5d0' } },
-      axisTick: { show: true, length: 4, lineStyle: { color: '#bfc5d0' } },
+      axisLine: { lineStyle: { color: '#687374' } },
+      axisTick: { show: true, length: 4, lineStyle: { color: '#687374' } },
       axisLabel: {
-        color: '#6b7280',
+        color: '#aab4b4',
         fontSize: 10,
         fontFamily: 'JetBrains Mono, Consolas, monospace',
         hideOverlap: true,
@@ -397,7 +399,7 @@ function buildOption() {
       name: props.unit,
       nameGap: 10,
       nameTextStyle: {
-        color: '#5a6170',
+        color: '#b7bfbe',
         fontSize: 10,
         fontWeight: 600,
         fontFamily: 'JetBrains Mono, Consolas, monospace',
@@ -407,13 +409,13 @@ function buildOption() {
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
-        color: '#6b7280',
+        color: '#aab4b4',
         fontSize: 10,
         fontFamily: 'JetBrains Mono, Consolas, monospace',
         formatter: (value) => Number(value).toFixed(1),
       },
       splitLine: {
-        lineStyle: { color: 'rgba(17, 19, 23, 0.08)', type: 'solid' },
+        lineStyle: { color: 'rgba(183, 191, 190, 0.2)', type: 'dashed' },
       },
     },
     series: [
@@ -482,11 +484,11 @@ function buildOption() {
         coordinateSystem: 'cartesian2d',
         data: latestPoint,
         symbol: 'diamond',
-        symbolSize: 9,
+        symbolSize: 8,
         itemStyle: {
-          color: '#f4e600',
-          borderColor: '#111317',
-          borderWidth: 1.8,
+          color: '#ecebe6',
+          borderColor: props.color,
+          borderWidth: 2,
         },
         tooltip: { show: false },
         z: 6,
@@ -588,10 +590,10 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-frame);
   margin-bottom: 8px;
 }
 
@@ -602,8 +604,10 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
 }
 
 .chart-swatch {
-  width: 4px;
-  height: 16px;
+  width: 8px;
+  height: 8px;
+  margin-inline: 3px;
+  transform: skewX(-45deg);
 }
 
 .chart-heading h3 {
@@ -621,12 +625,12 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
 }
 
 .chart-range {
-  padding: 1px 6px;
-  background: var(--bg-inset);
+  padding: 2px 6px;
+  background: var(--bg-hover);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
-  color: var(--ink-dark);
+  color: var(--ink-secondary);
 }
 
 .chart-legend {
@@ -705,9 +709,9 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
 }
 
 .scale-toggle.active {
-  border-color: var(--ink-black);
-  background: var(--ink-black);
-  color: var(--ef-yellow);
+  border-color: var(--terra-lime-line);
+  background: var(--terra-lime-soft);
+  color: var(--terra-lime);
 }
 
 .chart-points {
@@ -722,6 +726,8 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
   flex: 1 1 auto;
   min-height: 210px;
   display: flex;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
 }
 
 .chart-canvas {
@@ -741,13 +747,13 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
-  background: rgba(255, 255, 255, 0.86);
+  background: rgb(14 16 19 / 90%);
 }
 
 .chart-spinner {
   width: 13px;
   height: 13px;
-  border: 2px solid #d2d6df;
+  border: 2px solid var(--border-default);
   border-top-color: var(--ink-black);
   border-radius: 50%;
   animation: chart-spin 0.8s linear infinite;
@@ -768,9 +774,12 @@ watch([() => props.data, () => props.thresholds, () => props.color], render, { d
 
   .chart-sub,
   .chart-range,
-  .chart-points,
-  .chart-legend {
+  .chart-points {
     display: none;
+  }
+
+  .chart-title-line {
+    flex-wrap: wrap;
   }
 
   .chart-stats {

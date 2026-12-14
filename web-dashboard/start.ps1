@@ -1,4 +1,4 @@
-﻿# 云岚环境监控中枢 - 启动脚本
+﻿# 泰拉环境监控中枢 - 启动脚本
 # 用法：powershell -ExecutionPolicy Bypass -File .\start.ps1
 # 可选：-Port 8000  -BindHost 127.0.0.1  -Reload
 [CmdletBinding()]

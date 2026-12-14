@@ -1,4 +1,4 @@
-﻿# 云岚环境监控中枢 - 首次安装脚本
+﻿# 泰拉环境监控中枢 - 首次安装脚本
 # 用法：powershell -ExecutionPolicy Bypass -File .\setup.ps1
 # 可选：-PythonExe "C:\Path\python.exe"  -WithDev
 [CmdletBinding()]

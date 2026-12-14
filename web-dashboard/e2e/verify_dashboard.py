@@ -72,7 +72,7 @@ def main() -> int:
         page.goto(BASE_URL, wait_until="networkidle")
         page.wait_for_timeout(2200)
 
-        check("页面标题正确", page.title() == "云岚环境监控中枢", page.title())
+        check("页面标题正确", page.title() == "泰拉环境监控中枢", page.title())
         check("模拟模式标识醒目", page.get_by_test_id("mock-banner").is_visible())
         check("后端连接状态", "后端已连接" in text_of(page, ".top-status"))
         check("设备名称显示", "stm32f407_01" in text_of(page, "header"))

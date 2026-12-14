@@ -1,4 +1,4 @@
-# 云岚环境监控中枢
+# 泰拉环境监控中枢
 
 基于现有 STM32F407 + DHT11 + ESP8266 + OneNET 课设的自建 Web 温湿度监控与设备控制台。设备继续通过 MQTT/OneJSON 向 OneNET 上报；浏览器只访问本地 FastAPI 后端，由后端调用 OneNET 应用侧 API 读取属性和下发控制。
 
